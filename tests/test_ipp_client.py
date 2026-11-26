@@ -10,6 +10,7 @@ import pytest
 from app.services.ipp_client import (
     IppClient,
     IppError,
+    IppTransportError,
     parse_ipp_uri,
     parse_status,
 )
@@ -34,6 +35,12 @@ def test_parse_ipp_uri_explicit_port_no_path():
 def test_parse_ipp_uri_rejects_invalid():
     with pytest.raises(IppError, match="非法"):
         parse_ipp_uri("http://打印机")
+
+
+def test_parse_ipp_uri_rejects_non_numeric_port():
+    """ipp://host:abc 的端口必须转成 IppError，而不是泄漏 ValueError。"""
+    with pytest.raises(IppError, match="非法"):
+        parse_ipp_uri("ipp://192.168.10.86:abc")
 
 
 # ---------- 状态映射 ----------
@@ -85,8 +92,9 @@ def _ipp_packet(status: int, request_id: int, attrs: bytes) -> bytes:
 class _FakeHttpPrinter:
     """本地假 IPP-over-HTTP 服务器：记录请求行/头/体，回一个预设 IPP 响应。"""
 
-    def __init__(self, response: bytes) -> None:
+    def __init__(self, response: bytes, status: int = 200) -> None:
         self.response = response
+        self.status = status
         self.method = ""
         self.path = ""
         self.headers: dict[str, str] = {}
@@ -104,7 +112,7 @@ class _FakeHttpPrinter:
                 outer.headers = {k.lower(): v for k, v in self.headers.items()}
                 outer.received = self.rfile.read(length)
                 body = outer.response
-                self.send_response(200)
+                self.send_response(outer.status)
                 self.send_header("Content-Type", "application/ipp")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -166,6 +174,23 @@ def test_get_attributes_non_success_status_raises():
         client.get_attributes()
 
 
+def test_http_non_200_raises_ipp_error():
+    """HTTP 非 200（如 500）必须抛 IppError，且消息含中文说明。"""
+    server = _FakeHttpPrinter(b"internal error", status=500)
+    client = IppClient(server.uri)
+    with pytest.raises(IppError, match="HTTP 500") as exc_info:
+        client.get_attributes()
+    assert "预期" in str(exc_info.value)  # 中文说明
+
+
+def test_non_ipp_body_raises_ipp_error():
+    """HTTP 200 但响应体不是 IPP 报文时必须抛 IppError。"""
+    server = _FakeHttpPrinter(b"not ipp")
+    client = IppClient(server.uri)
+    with pytest.raises(IppError, match="无法解码"):
+        client.get_attributes()
+
+
 def test_print_job_builds_request_and_returns_job_id():
     response = _ipp_packet(0x0000, 1, _attr(0x21, b"job-id", struct.pack(">i", 42)))
     server = _FakeHttpPrinter(response)
@@ -202,6 +227,23 @@ def test_connection_refused_raises_ipp_error():
         client.get_attributes()
 
 
+def test_connection_refused_raises_transport_error():
+    """连接被拒属传输失败：必须抛 IppTransportError（IppError 子类）。"""
+    client = IppClient(f"ipp://127.0.0.1:{_closed_port()}")
+    with pytest.raises(IppTransportError):
+        client.get_attributes()
+
+
+def test_protocol_error_stays_base_ipp_error():
+    """协议层失败（IPP 非零状态码）必须抛基类 IppError，而非传输子类。"""
+    server = _FakeHttpPrinter(_ipp_packet(0x0406, 1, b""))
+    client = IppClient(server.uri)
+    with pytest.raises(IppError) as exc_info:
+        client.get_attributes()
+    assert type(exc_info.value) is IppError
+    assert not isinstance(exc_info.value, IppTransportError)
+
+
 def test_timeout_raises_ipp_error():
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))
@@ -229,8 +271,9 @@ def test_get_attributes_against_real_printer():
     client = IppClient(PRINTER_URI, timeout=3.0)
     try:
         attrs = client.get_attributes()
-    except IppError as exc:
-        pytest.skip(f"真机探测未成功：{exc}")
+    except IppTransportError as exc:
+        # 只在打印机不可达（传输失败）时跳过；协议失败必须让测试失败
+        pytest.skip(f"真机不可达：{exc}")
     status = parse_status(attrs)
     assert "printer-state" in attrs
     assert status.state in {"idle", "processing", "stopped", "unknown"}

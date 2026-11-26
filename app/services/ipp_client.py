@@ -20,6 +20,10 @@ class IppError(Exception):
     """IPP 客户端错误：网络传输或 IPP 协议失败，携带中文说明。"""
 
 
+class IppTransportError(IppError):
+    """IPP 传输层错误：连接/超时/HTTP 层失败（打印机不可达），用于真机测试的跳过判定。"""
+
+
 @dataclass
 class PrinterStatus:
     """打印机状态：由 Get-Printer-Attributes 的属性映射而来。"""
@@ -36,7 +40,12 @@ def parse_ipp_uri(uri: str) -> tuple[str, int, str]:
     parsed = urlparse(uri)
     if parsed.scheme not in ("ipp", "ipps") or not parsed.hostname:
         raise IppError(f"非法的 IPP URI：{uri}")
-    return parsed.hostname, parsed.port or 631, parsed.path
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        # 非数字端口（ipp://host:abc）由 urlparse 抛 ValueError，这里统一转成 IppError
+        raise IppError(f"非法的 IPP URI（端口无效）：{uri}") from exc
+    return parsed.hostname, port or 631, parsed.path
 
 
 def parse_status(attributes: dict[str, list[tuple[str, object]]]) -> PrinterStatus:
@@ -126,15 +135,19 @@ class IppClient:
             http_resp = conn.getresponse()
             body = http_resp.read()
         except TimeoutError as exc:
-            raise IppError(
+            raise IppTransportError(
                 f"连接打印机 {self.host}:{self.port} 超时（超过 {self.timeout} 秒）"
             ) from exc
         except OSError as exc:
-            raise IppError(f"连接打印机 {self.host}:{self.port} 失败：{exc}") from exc
+            raise IppTransportError(f"连接打印机 {self.host}:{self.port} 失败：{exc}") from exc
         except http.client.HTTPException as exc:
-            raise IppError(f"打印机 {self.host}:{self.port} 的 HTTP 响应非法：{exc}") from exc
+            raise IppTransportError(
+                f"打印机 {self.host}:{self.port} 的 HTTP 响应非法：{exc}"
+            ) from exc
         finally:
             conn.close()
+        # 以下均已收到合法 HTTP 响应 → 打印机可达，属协议层失败，保持基类 IppError：
+        # 真机测试只在 IppTransportError（不可达）时跳过，协议回归必须让测试失败
         if http_resp.status != 200:
             raise IppError(
                 f"打印机 {self.host}:{self.port} 返回 HTTP {http_resp.status}，预期 200"
