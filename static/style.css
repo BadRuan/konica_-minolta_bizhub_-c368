@@ -1,0 +1,109 @@
+/* 局域网打印服务：简洁卡片式布局 */
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  background: #f4f6f8;
+  color: #24292f;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 24px;
+  background: #1f2937;
+  color: #fff;
+  flex-wrap: wrap;
+}
+.topbar h1 { font-size: 18px; margin: 0; }
+
+.tabs { display: flex; gap: 8px; }
+.tab {
+  border: 1px solid #4b5563;
+  background: transparent;
+  color: #d1d5db;
+  padding: 6px 16px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.tab.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+
+main { max-width: 960px; margin: 20px auto; padding: 0 16px; }
+
+/* 视图：默认隐藏，激活时显示（打印页含两个视图） */
+.view { display: none; }
+.view.active { display: block; }
+
+.card {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 16px 20px;
+  margin-bottom: 16px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+.card h2 { font-size: 15px; margin: 0 0 8px; }
+
+.row { display: flex; gap: 12px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.space-between { justify-content: space-between; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 8px;
+}
+label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #4b5563; }
+
+input, select, button {
+  font-size: 14px;
+  padding: 6px 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  background: #fff;
+}
+input[type="number"] { width: 90px; }
+button { cursor: pointer; background: #f3f4f6; }
+button:hover { background: #e5e7eb; }
+button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+button.primary:hover { background: #1d4ed8; }
+button:disabled { opacity: 0.6; cursor: wait; }
+
+.hint { color: #6b7280; font-size: 13px; }
+.msg { min-height: 18px; font-size: 13px; margin: 8px 0 0; }
+.msg.ok { color: #15803d; }
+.msg.error { color: #b91c1c; }
+
+.pdf-page {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px auto;
+  border: 1px solid #e5e7eb;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.1);
+}
+
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.dot.online { background: #22c55e; }
+.dot.offline { background: #ef4444; }
+
+.kv { list-style: none; padding: 0; margin: 8px 0 0; font-size: 14px; }
+.kv li { padding: 4px 0; border-bottom: 1px dashed #eee; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #eee; }
+th { background: #f9fafb; color: #4b5563; }
+
+.status { padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+.status.submitted { background: #dcfce7; color: #15803d; }
+.status.failed { background: #fee2e2; color: #b91c1c; }

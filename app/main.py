@@ -1,8 +1,10 @@
 # app/main.py
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.history import router as history_router
 from app.api.printer import router as printer_router
@@ -21,6 +23,10 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="LAN Print Service", lifespan=lifespan)
 
+# 前端静态资源（static/ 位于仓库根目录；vendor/pdfjs 由脚本或镜像构建下载）
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
+
 app.include_router(history_router)
 app.include_router(uploads_router)
 app.include_router(prints_router)
@@ -37,3 +43,9 @@ async def business_error_handler(_request: Request, exc: BusinessError) -> JSONR
 async def health() -> dict[str, str]:
     """健康检查。"""
     return {"status": "ok"}
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    """单页首页（上传/预览/设置/状态/历史都在这一屏）。"""
+    return FileResponse(_STATIC_DIR / "index.html")
