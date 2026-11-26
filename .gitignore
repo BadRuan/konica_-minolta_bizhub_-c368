@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+static/vendor/
+*.db
+.superpowers/
+.codegraph/
+.pytest_cache/
