@@ -1,5 +1,5 @@
 # tests/test_static.py
-"""前端静态页测试：合并单页（状态在上、打印在下）、状态中文化、页脚版权与静态资源可达。"""
+"""前端静态页测试：合并单页（状态在上、打印在下）、状态中文化、历史表格改进、页脚版权与静态资源可达。"""
 
 from fastapi.testclient import TestClient
 
@@ -20,6 +20,12 @@ def _index_html() -> str:
 
 def _app_js() -> str:
     r = TestClient(app).get("/static/app.js")
+    assert r.status_code == 200
+    return r.text
+
+
+def _style_css() -> str:
+    r = TestClient(app).get("/static/style.css")
     assert r.status_code == 200
     return r.text
 
@@ -87,13 +93,70 @@ def test_status_i18n_chinese_mappings():
     # state_reasons 中文映射（未识别原样展示的兜底逻辑在场）
     for token in ("其他报告", "墨粉不足", "缺纸", "卡纸"):
         assert token in js
-    # sides_supported 中文
-    for token in ("双面（长边翻页）", "双面（短边翻页）"):
-        assert token in js
     # 检查时间本地格式标签
     assert "状态检查时间：" in js
     # 打印机型号名保留原文：直接渲染 API 返回的 name，不做任何翻译
     assert "escapeHtml(data.name)" in js
+
+
+def test_status_no_sides_rendering():
+    """状态区不再渲染单双面能力：sides_supported 只留后端 API，前端状态区不显示。"""
+    html = _index_html()
+    js = _app_js()
+    for source in (html, js):
+        assert "sides_supported" not in source
+        assert "支持单双面" not in source
+
+
+def test_status_reason_and_checked_at_same_row():
+    """状态原因与状态检查时间同一行：flex space-between 一左一右，不再是两行。"""
+    js = _app_js()
+    lines = [ln for ln in js.splitlines() if "状态原因" in ln]
+    assert lines, "app.js 应渲染状态原因"
+    line = lines[0]
+    assert "状态检查时间" in line, "状态原因与状态检查时间必须渲染在同一行"
+    assert "kv-split" in line, "同行容器应带 kv-split class"
+    css = _style_css()
+    assert ".kv-split" in css
+    assert "space-between" in css
+
+
+def test_history_table_has_sequence_column():
+    """历史表头最左为「序号」列；占位列数同步为 10；序号按行序生成（最新 = 1）。"""
+    html = _index_html()
+    assert "<th>序号</th>" in html
+    assert html.index("<th>序号</th>") < html.index("<th>文件名</th>")
+    assert 'colspan="10"' in html
+    js = _app_js()
+    assert "${index + 1}" in js, "序号按行序生成，最新一条为 1"
+    assert js.count('colspan="10"') >= 2, "空状态与错误行都应跨 10 列"
+
+
+def test_history_empty_state_centered():
+    """历史无记录时「暂无记录」在表格区域内水平垂直居中。"""
+    html = _index_html()
+    js = _app_js()
+    for source in (html, js):
+        line = next(ln for ln in source.splitlines() if "暂无记录" in ln)
+        assert "empty-cell" in line, "空状态单元格应带 empty-cell class"
+    css = _style_css()
+    assert ".empty-cell" in css
+    assert "text-align: center" in css
+
+
+def test_history_time_shows_full_datetime():
+    """历史时间列展示完整「日期+时间点」（YYYY-MM-DD HH:MM:SS，含秒），不截断成时分。"""
+    js = _app_js()
+    assert "formatCheckedAt(item.submitted_at)" in js, "历史时间应走完整日期时间格式化"
+    # 格式化函数输出含年-月-日 时:分:秒（秒不可丢）
+    fmt_line = next(ln for ln in js.splitlines() if "p(d.getSeconds())" in ln)
+    assert "p(d.getHours())" in fmt_line and "p(d.getMinutes())" in fmt_line
+
+
+def test_history_zebra_striping():
+    """历史多行数据隔行斑马纹（tr:nth-child(even) 底色）。"""
+    css = _style_css()
+    assert "tbody tr:nth-child(even)" in css
 
 
 def test_static_app_js_served():

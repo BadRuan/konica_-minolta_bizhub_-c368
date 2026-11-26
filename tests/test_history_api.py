@@ -57,6 +57,27 @@ def test_history_api_returns_items(tmp_path, monkeypatch):
     assert r2.json()["items"] == []
 
 
+def test_list_jobs_orders_by_submitted_at_desc(tmp_path):
+    """按 submitted_at 倒序返回：先插入时间更晚的记录也排最前（前端序号 1 = 最新）。"""
+    db = tmp_path / "print_server.db"
+    # 乱序插入：时间更晚的先入库（id 更小），时间更晚者必须仍排第一
+    insert_job(db, _job("late.pdf", "2026-11-26T11:00:00+08:00"))
+    insert_job(db, _job("early.pdf", "2026-11-26T10:00:00+08:00"))
+    items = list_jobs(db)
+    assert [item.filename for item in items] == ["late.pdf", "early.pdf"]
+    assert items[0].submitted_at == "2026-11-26T11:00:00+08:00"  # 序号 1 为最新
+
+
+def test_history_api_newest_first(tmp_path, monkeypatch):
+    """API 返回顺序：submitted_at 最新的在 items[0]（前端据此标序号 1）。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    db = default_db_path()
+    insert_job(db, _job("late.pdf", "2026-11-26T11:00:00+08:00"))
+    insert_job(db, _job("early.pdf", "2026-11-26T10:00:00+08:00"))
+    items = TestClient(app).get("/api/history").json()["items"]
+    assert [item["filename"] for item in items] == ["late.pdf", "early.pdf"]
+
+
 def test_client_ip_xff():
     """带 X-Forwarded-For 时取第一个 IP（反代场景）。"""
     scope = {

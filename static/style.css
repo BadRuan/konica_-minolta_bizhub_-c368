@@ -99,10 +99,18 @@ button:disabled { opacity: 0.6; cursor: wait; }
 
 .kv { list-style: none; padding: 0; margin: 8px 0 0; font-size: 14px; }
 .kv li { padding: 4px 0; border-bottom: 1px dashed #eee; }
+/* 状态原因 / 状态检查时间：同一行一左一右 */
+.kv-split { display: flex; justify-content: space-between; gap: 12px; }
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #eee; }
-th { background: #f9fafb; color: #4b5563; }
+th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid #eef1f4; }
+th { background: #f3f4f6; color: #374151; font-weight: 600; border-bottom: 2px solid #e5e7eb; }
+/* 序号列窄一些并居中 */
+#history-table th:first-child, #history-table td:first-child { width: 46px; text-align: center; }
+/* 多行数据隔行斑马纹 */
+#history-table tbody tr:nth-child(even) { background: #f9fafb; }
+/* 空状态：表格区域内水平垂直居中（td 默认 vertical-align: middle） */
+#history-table .empty-cell { text-align: center; height: 140px; color: #9ca3af; }
 
 .status { padding: 2px 8px; border-radius: 10px; font-size: 12px; }
 .status.submitted { background: #dcfce7; color: #15803d; }

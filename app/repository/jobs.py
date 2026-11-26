@@ -1,5 +1,5 @@
 # app/repository/jobs.py
-"""打印历史的 SQLite 仓储：建表、插入、倒序查询。"""
+"""打印历史的 SQLite 仓储：建表、插入、按提交时间倒序查询。"""
 
 import logging
 import sqlite3
@@ -73,11 +73,11 @@ def insert_job(db_path: Path, job: JobCreate) -> int:
 
 
 def list_jobs(db_path: Path, limit: int = 50) -> list[JobOut]:
-    """按 id 倒序返回最近 limit 条历史记录。"""
+    """按 submitted_at 倒序返回最近 limit 条历史记录（同刻按 id 兜底，最新在最前）。"""
     init_db(db_path)
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
-            "SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT * FROM jobs ORDER BY submitted_at DESC, id DESC LIMIT ?", (limit,)
         ).fetchall()
     return [JobOut(**dict(row)) for row in rows]

@@ -203,11 +203,6 @@ const REASON_TEXT = {
   "media-jam": "卡纸",
   none: "无",
 };
-const SIDES_TEXT = {
-  "one-sided": "单面",
-  "two-sided-long-edge": "双面（长边翻页）",
-  "two-sided-short-edge": "双面（短边翻页）",
-};
 
 // checked_at（ISO 8601）→ 本地 "YYYY-MM-DD HH:MM:SS"；无法解析时原样展示
 function formatCheckedAt(iso) {
@@ -232,14 +227,11 @@ async function loadStatus() {
     }
     const reasons =
       (data.state_reasons || []).map((r) => REASON_TEXT[r] || r).join("、") || "无";
-    const sides = (data.sides_supported || []).map((s) => SIDES_TEXT[s] || s).join("、") || "未知";
     body.innerHTML = `
       <p><span class="dot online"></span><strong>${escapeHtml(data.name)}</strong>
          · ${escapeHtml(STATE_TEXT[data.state] || data.state)}</p>
       <ul class="kv">
-        <li>状态原因：${escapeHtml(reasons)}</li>
-        <li>支持单双面：${escapeHtml(sides)}</li>
-        <li>状态检查时间：${escapeHtml(formatCheckedAt(data.checked_at))}</li>
+        <li class="kv-split"><span>状态原因：${escapeHtml(reasons)}</span><span>状态检查时间：${escapeHtml(formatCheckedAt(data.checked_at))}</span></li>
       </ul>`;
   } catch (err) {
     body.innerHTML = `<p class="msg error">状态查询失败：${escapeHtml(err.message)}</p>`;
@@ -255,12 +247,13 @@ async function loadHistory() {
     const resp = await fetch("/api/history?limit=50");
     const data = await resp.json();
     if (!data.items.length) {
-      rows.innerHTML = '<tr><td colspan="9" class="hint">暂无记录</td></tr>';
+      rows.innerHTML = '<tr><td colspan="10" class="empty-cell">暂无记录</td></tr>';
       return;
     }
     rows.innerHTML = data.items
       .map(
-        (item) => `<tr>
+        (item, index) => `<tr>
+          <td>${index + 1}</td>
           <td title="${escapeHtml(item.error || "")}">${escapeHtml(item.filename)}</td>
           <td>${escapeHtml(item.client_ip)}</td>
           <td>${escapeHtml(item.printer)}</td>
@@ -268,7 +261,7 @@ async function loadHistory() {
           <td>${escapeHtml(item.duplex)}</td>
           <td>${escapeHtml(item.paper_size)}</td>
           <td>${escapeHtml(item.page_range || "全部")}</td>
-          <td>${escapeHtml(item.submitted_at)}</td>
+          <td>${escapeHtml(formatCheckedAt(item.submitted_at))}</td>
           <td><span class="status ${item.status}">${escapeHtml(item.status)}</span>${
             item.error ? ` <span title="${escapeHtml(item.error)}">⚠</span>` : ""
           }</td>
@@ -276,7 +269,7 @@ async function loadHistory() {
       )
       .join("");
   } catch (err) {
-    rows.innerHTML = `<tr><td colspan="9" class="msg error">${escapeHtml(err.message)}</td></tr>`;
+    rows.innerHTML = `<tr><td colspan="10" class="msg error">${escapeHtml(err.message)}</td></tr>`;
   }
 }
 $("history-refresh").addEventListener("click", loadHistory);
