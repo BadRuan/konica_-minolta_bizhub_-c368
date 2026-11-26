@@ -1,0 +1,29 @@
+"""共享 Pydantic 模型与业务异常。"""
+
+from pydantic import BaseModel
+
+
+class BusinessError(Exception):
+    """业务异常：由统一异常处理器转换为 400 {"detail": ...}。"""
+
+
+class JobCreate(BaseModel):
+    """一条打印历史记录（入库前）。"""
+
+    filename: str
+    client_ip: str
+    printer: str
+    copies: int
+    duplex: str
+    paper_size: str
+    page_range: str
+    submitted_at: str
+    status: str
+    ipp_job_id: int | None = None
+    error: str | None = None
+
+
+class JobOut(JobCreate):
+    """一条打印历史记录（含主键 id，用于 API 响应）。"""
+
+    id: int
