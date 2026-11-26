@@ -34,7 +34,15 @@ def parse_page_range(expr: str, page_count: int) -> list[int]:
             if not start_text.strip():
                 raise PageRangeError(f"页面范围格式非法：{segment!r}（缺少起始页）")
             start = _to_page(start_text, expr)
-            end = page_count if not end_text.strip() else _to_page(end_text, expr)
+            if not end_text.strip():
+                # 开区间结束页为末页；起始页超过总页数属越界，不能报成反序
+                if start > page_count:
+                    raise PageRangeError(
+                        f"页码越界：{segment!r}（总页数为 {page_count}）"
+                    )
+                end = page_count
+            else:
+                end = _to_page(end_text, expr)
             if start > end:
                 raise PageRangeError(f"页面范围反序：{segment!r}（起始页大于结束页）")
             bounds = range(start, end + 1)
@@ -77,6 +85,8 @@ def extract_pages(pdf_in: Path, pages: list[int], pdf_out: Path) -> Path:
         return pdf_out
     writer = PdfWriter()
     for page in pages:
+        if not 1 <= page <= total:
+            raise PageRangeError(f"页码 {page} 超出范围 1-{total}")
         writer.add_page(reader.pages[page - 1])
     with pdf_out.open("wb") as fh:
         writer.write(fh)

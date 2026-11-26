@@ -58,12 +58,12 @@ def test_page_range_error_is_valueerror():
     assert issubclass(PageRangeError, ValueError)
 
 
-def test_page_count(tmp_path):
+def test_page_count(tmp_path: Path):
     pdf = _make_pdf(tmp_path / "five.pdf", 5)
     assert page_count(pdf) == 5
 
 
-def test_extract_pages_produces_subset(tmp_path):
+def test_extract_pages_produces_subset(tmp_path: Path):
     pdf_in = _make_pdf(tmp_path / "five.pdf", 5)
     pdf_out = tmp_path / "out.pdf"
     result = extract_pages(pdf_in, [1, 3], pdf_out)
@@ -73,10 +73,29 @@ def test_extract_pages_produces_subset(tmp_path):
     assert widths == [72.0, 92.0]  # 顺序：第 1 页在前、第 3 页在后
 
 
-def test_extract_full_is_copy(tmp_path):
+def test_extract_full_is_copy(tmp_path: Path):
     pdf_in = _make_pdf(tmp_path / "five.pdf", 5)
     pdf_out = tmp_path / "full.pdf"
     extract_pages(pdf_in, [1, 2, 3, 4, 5], pdf_out)
     reader = PdfReader(str(pdf_out))
     assert [float(p.mediabox.width) for p in reader.pages] == [72.0, 82.0, 92.0, 102.0, 112.0]
+    assert pdf_out.read_bytes() == pdf_in.read_bytes()  # 钉住 copyfile 直通：字节完全一致
     assert pdf_out.stat().st_size > 0
+
+
+def test_extract_pages_rejects_out_of_range(tmp_path: Path):
+    pdf_in = _make_pdf(tmp_path / "five.pdf", 5)
+    with pytest.raises(PageRangeError, match="超出范围"):
+        extract_pages(pdf_in, [0], tmp_path / "zero.pdf")
+    with pytest.raises(PageRangeError, match="超出范围"):
+        extract_pages(pdf_in, [6], tmp_path / "six.pdf")
+
+
+def test_parse_open_ended_beyond_total_is_out_of_range():
+    with pytest.raises(PageRangeError, match="越界"):
+        parse_page_range("10-", 5)
+
+
+def test_parse_reversed_still_reports_reversed():
+    with pytest.raises(PageRangeError, match="反序"):
+        parse_page_range("5-2", 10)
