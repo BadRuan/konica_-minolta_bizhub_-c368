@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     printer_name: str = "KONICA MINOLTA bizhub C368"
     lpr_host: str = "192.168.10.86"
     lpr_port: int = 515
+    lpr_queue: str = "lp"
     data_dir: Path = Path("/data")
     host: str = "0.0.0.0"
     port: int = 8088
