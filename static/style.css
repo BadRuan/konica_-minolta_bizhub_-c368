@@ -9,14 +9,20 @@ body {
 }
 
 .topbar {
+  padding: 12px 0;
+  background: #1f2937;
+  color: #fff;
+}
+/* 导航内层：与正文 main 同 max-width 同内边距的居中板块，标题居左、标签居右 */
+.topbar-inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 24px;
-  background: #1f2937;
-  color: #fff;
   flex-wrap: wrap;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 16px;
 }
 .topbar h1 { font-size: 18px; margin: 0; }
 

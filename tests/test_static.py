@@ -1,6 +1,8 @@
 # tests/test_static.py
 """前端静态页测试：合并单页（状态在上、打印在下）、状态中文化、历史表格改进、页脚版权与静态资源可达。"""
 
+import re
+
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -169,3 +171,20 @@ def test_static_style_css_served():
     r = TestClient(app).get("/static/style.css")
     assert r.status_code == 200
     assert "css" in r.headers["content-type"]
+
+
+def test_nav_shares_centered_content_block():
+    """宽屏下导航与正文共用同一居中板块：topbar 内层与 main 同 max-width 且水平居中，导航项在其内左右排布。"""
+    html = _index_html()
+    # 导航（tabs）位于 topbar 的居中内层容器内
+    assert 'class="topbar-inner"' in html, "topbar 应有居中内层容器"
+    inner_pos = html.index('class="topbar-inner"')
+    assert html.index('<header class="topbar">') < inner_pos
+    assert inner_pos < html.index('class="tabs"'), "导航须位于居中内层内"
+    css = _style_css()
+    # 内层与正文 main 共用同一 max-width（同一个居中板块宽度）
+    main_max = re.search(r"main\s*\{[^}]*max-width:\s*([^;]+);", css).group(1).strip()
+    inner_rule = re.search(r"\.topbar-inner\s*\{([^}]*)\}", css).group(1)
+    assert f"max-width: {main_max}" in inner_rule, "导航内层须与正文同 max-width"
+    assert "margin: 0 auto" in inner_rule, "导航内层须水平居中"
+    assert "space-between" in inner_rule, "导航项在居中板块内左右排布"
