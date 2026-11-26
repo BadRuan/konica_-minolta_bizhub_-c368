@@ -1,0 +1,57 @@
+"""IPP 编解码器测试：请求/响应往返、状态码与多值属性解析。"""
+
+import struct
+
+from app.services.ipp_codec import decode_response, encode_operation
+
+
+def test_roundtrip_get_attributes():
+    data = encode_operation(0x000B, 1, {
+        "attributes-charset": "utf-8",
+        "attributes-natural-language": "zh-cn",
+        "printer-uri": "ipp://192.168.10.86:631/printers/lp",
+    })
+    assert data[:2] == b"\x02\x00"
+    resp = decode_response(data)   # 请求包结构与响应同构，可直接解
+    assert resp.request_id == 1
+    assert resp.attributes["attributes-charset"][0][1] == "utf-8"
+    assert resp.attributes["printer-uri"][0][1] == "ipp://192.168.10.86:631/printers/lp"
+
+
+def _attr(tag: int, name: bytes, value: bytes) -> bytes:
+    """手工拼一个属性：value-tag + name-len(2B) + name + value-len(2B) + value。"""
+    return bytes([tag]) + struct.pack(">H", len(name)) + name + struct.pack(">H", len(value)) + value
+
+
+def test_decode_status_and_multi_value():
+    # 构造：status=0, request_id=7, 属性 groups-supported 多值
+    packet = (
+        b"\x02\x00"                    # 版本 2.0
+        + struct.pack(">H", 0x0000)    # status_code = 0
+        + struct.pack(">I", 7)         # request_id = 7
+        + b"\x01"                      # operation-attributes 组起始分隔 tag
+        + _attr(0x44, b"groups-supported", b"print")
+        + _attr(0x44, b"", b"pdf")     # name-len=0 表示同属性的追加值
+        + b"\x03"                      # end-of-attributes
+        + b"\x04" + _attr(0x44, b"should-not-appear", b"x")  # 0x03 之后的字节必须被忽略
+    )
+    resp = decode_response(packet)
+    assert resp.status_code == 0
+    assert resp.request_id == 7
+    assert len(resp.attributes["groups-supported"]) >= 2
+    assert [v for _, v in resp.attributes["groups-supported"]] == ["print", "pdf"]
+    # 解码必须在 0x03 处停止，其后的组与属性不得出现
+    assert "should-not-appear" not in resp.attributes
+
+
+def test_roundtrip_int_bool_list():
+    data = encode_operation(0x0002, 5, {
+        "copies": 2,
+        "ipp-attribute-fidelity": True,
+        "media": ["iso_a4_210x297mm", "na_letter_8.5x11in"],
+    })
+    resp = decode_response(data)
+    assert resp.request_id == 5
+    assert resp.attributes["copies"][0][1] == 2
+    assert resp.attributes["ipp-attribute-fidelity"][0][1] is True
+    assert [v for _, v in resp.attributes["media"]] == ["iso_a4_210x297mm", "na_letter_8.5x11in"]
