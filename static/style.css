@@ -107,3 +107,18 @@ th { background: #f9fafb; color: #4b5563; }
 .status { padding: 2px 8px; border-radius: 10px; font-size: 12px; }
 .status.submitted { background: #dcfce7; color: #15803d; }
 .status.failed { background: #fee2e2; color: #b91c1c; }
+
+/* 页脚版权：固定在页面底部 */
+body { padding-bottom: 44px; }
+.site-footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 10px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: #6b7280;
+  background: #fff;
+  border-top: 1px solid #e5e7eb;
+}

@@ -11,7 +11,7 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
-// ---------- 视图切换 ----------
+// ---------- 视图切换（状态 + 上传/预览/设置 同页，历史独立） ----------
 document.querySelectorAll(".tab").forEach((tab) => {
   tab.addEventListener("click", () => switchTab(tab.dataset.tab));
 });
@@ -20,12 +20,12 @@ function switchTab(name) {
   document.querySelectorAll(".tab").forEach((t) =>
     t.classList.toggle("active", t.dataset.tab === name)
   );
-  // 打印页包含“上传设置 + 预览”两个视图
-  $("view-print").classList.toggle("active", name === "print");
-  $("view-preview").classList.toggle("active", name === "print");
-  $("view-status").classList.toggle("active", name === "status");
+  // 打印页 = 状态区（上）+ 上传设置 + 预览，三块同时可见
+  const onPrint = name === "print";
+  $("view-status").classList.toggle("active", onPrint);
+  $("view-print").classList.toggle("active", onPrint);
+  $("view-preview").classList.toggle("active", onPrint);
   $("view-history").classList.toggle("active", name === "history");
-  if (name === "status") loadStatus();
   if (name === "history") loadHistory();
 }
 
@@ -183,8 +183,30 @@ $("print-btn").addEventListener("click", async () => {
   }
 });
 
-// ---------- 打印机状态 ----------
-const STATE_TEXT = { idle: "空闲", processing: "打印中", stopped: "已停止", unknown: "未知" };
+// ---------- 打印机状态（全部中文化） ----------
+const STATE_TEXT = { idle: "空闲（就绪）", processing: "打印中", stopped: "已停止", unknown: "未知" };
+// state_reasons 常见值中文映射；未识别的值原样展示（不丢弃）
+const REASON_TEXT = {
+  "other-report": "其他报告",
+  "toner-low-sufficient": "墨粉不足",
+  "media-empty": "缺纸",
+  "media-jam": "卡纸",
+  none: "无",
+};
+const SIDES_TEXT = {
+  "one-sided": "单面",
+  "two-sided-long-edge": "双面（长边翻页）",
+  "two-sided-short-edge": "双面（短边翻页）",
+};
+
+// checked_at（ISO 8601）→ 本地 "YYYY-MM-DD HH:MM:SS"；无法解析时原样展示
+function formatCheckedAt(iso) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
 
 async function loadStatus() {
   const body = $("status-body");
@@ -193,26 +215,28 @@ async function loadStatus() {
     const resp = await fetch("/api/printer/status");
     const data = await resp.json();
     if (!data.online) {
-      body.innerHTML = `<p class="dot offline"></p><p>打印机离线：${escapeHtml(data.error || "未知错误")}</p>`;
+      body.innerHTML = `<p><span class="dot offline"></span><strong>${escapeHtml(
+        data.name || "打印机"
+      )}</strong> · 离线/不可达</p><p class="hint">错误：${escapeHtml(data.error || "-")}</p>`;
       return;
     }
-    const reasons = (data.state_reasons || []).join("、") || "无";
-    const media = (data.media_supported || []).join("、") || "未知";
-    const sides = (data.sides_supported || []).join("、") || "未知";
+    const reasons =
+      (data.state_reasons || []).map((r) => REASON_TEXT[r] || r).join("、") || "无";
+    const sides = (data.sides_supported || []).map((s) => SIDES_TEXT[s] || s).join("、") || "未知";
     body.innerHTML = `
       <p><span class="dot online"></span><strong>${escapeHtml(data.name)}</strong>
          · ${escapeHtml(STATE_TEXT[data.state] || data.state)}</p>
       <ul class="kv">
         <li>状态原因：${escapeHtml(reasons)}</li>
-        <li>支持纸张：${escapeHtml(media)}</li>
         <li>支持单双面：${escapeHtml(sides)}</li>
-        <li>检查于：${escapeHtml(data.checked_at || "-")}</li>
+        <li>状态检查时间：${escapeHtml(formatCheckedAt(data.checked_at))}</li>
       </ul>`;
   } catch (err) {
     body.innerHTML = `<p class="msg error">状态查询失败：${escapeHtml(err.message)}</p>`;
   }
 }
 $("status-refresh").addEventListener("click", loadStatus);
+loadStatus(); // 状态区与打印同页，页面加载即查询
 
 // ---------- 历史 ----------
 async function loadHistory() {

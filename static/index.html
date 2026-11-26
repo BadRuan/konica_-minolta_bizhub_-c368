@@ -11,13 +11,25 @@
     <h1>局域网打印服务</h1>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="print">打印</button>
-      <button class="tab" data-tab="status">打印机状态</button>
       <button class="tab" data-tab="history">历史</button>
     </nav>
   </header>
 
   <main>
-    <!-- 打印页：上传 + 设置 -->
+    <!-- 打印机状态（上方，与打印功能同页） -->
+    <section id="view-status" class="view active">
+      <div class="card">
+        <div class="row space-between">
+          <h2>打印机状态</h2>
+          <button id="status-refresh">刷新</button>
+        </div>
+        <div id="status-body" aria-live="polite">
+          <p class="hint">查询中…</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 打印页：上传 + 设置（状态区下方） -->
     <section id="view-print" class="view active">
       <div class="card">
         <h2>上传文件</h2>
@@ -68,20 +80,7 @@
       </div>
     </section>
 
-    <!-- 打印机状态 -->
-    <section id="view-status" class="view">
-      <div class="card">
-        <div class="row space-between">
-          <h2>打印机状态</h2>
-          <button id="status-refresh">刷新</button>
-        </div>
-        <div id="status-body" aria-live="polite">
-          <p class="hint">点击刷新查询。</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 历史 -->
+    <!-- 历史（独立视图） -->
     <section id="view-history" class="view">
       <div class="card">
         <div class="row space-between">
@@ -102,6 +101,9 @@
       </div>
     </section>
   </main>
+
+  <!-- 页脚版权（固定在页面底部） -->
+  <footer class="site-footer">© 2026 阮福民给予DeekSeek Harness开发</footer>
 
   <!-- pdf.js 预览库：本地 vendor 版本（static/vendor/pdfjs/，scripts/fetch_pdfjs.sh 拉取） -->
   <script src="/static/vendor/pdfjs/pdf.min.js"></script>
