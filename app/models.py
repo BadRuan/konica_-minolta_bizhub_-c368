@@ -27,3 +27,14 @@ class JobOut(JobCreate):
     """一条打印历史记录（含主键 id，用于 API 响应）。"""
 
     id: int
+
+
+class PrintRequest(BaseModel):
+    """POST /api/prints 的请求体。"""
+
+    upload_id: str
+    filename: str = ""          # 前端回传的原始文件名；缺省时服务端用上传时记录的文件名
+    copies: int = 1
+    sides: str = "one-sided"
+    paper_size: str = "A4"
+    page_range: str = ""

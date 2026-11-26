@@ -9,5 +9,6 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     "pypdf>=7.1.1",
     "pytest>=9.2.0",
+    "python-multipart>=0.0.34",
     "uvicorn>=0.54.0",
 ]
