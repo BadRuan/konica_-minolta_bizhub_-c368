@@ -7,7 +7,7 @@
 - 拖拽/选择上传：PDF、PNG/JPG/GIF、DOC/DOCX、XLS/XLSX（默认上限 100 MB）
 - 服务端转换：PDF 直通；doc/xls 等经 LibreOffice 转 PDF（带 CJK 字体）
 - 本地 pdf.js 预览：按页面范围过滤渲染，打印前可核对
-- 打印设置：份数（默认 1）、单双面（单面 / 双面-长边 / 双面-短边）、纸张（A4 / A3）、页面范围（空 = 全部）
+- 打印设置：份数（默认 1）、单双面（单面 / 双面-长边 / 双面-短边）、纸张（A4 / A3）、页面范围（空 = 全部）、缩放（scale_percent，10–400%，默认 100，服务端 pypdf 缩放后提交）
 - IPP Print-Job 提交：Job Template 属性（份数/双面/纸张）按 RFC 8011 编入 0x02 属性组
 - LPR 兜底：IPP 被拒/不可达时自动改走 LPR，结果记入历史
 - 打印机状态：只读 Get-Printer-Attributes，在线/离线、状态与支持介质
@@ -49,7 +49,7 @@ curl -s localhost:8088/api/printer/status
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PRINTER_URI` | `ipp://192.168.10.86:631/ipp/print` | IPP 打印机地址（注意：是 `PRINTER_URI`，不是 IPP_PRINTER） |
+| `PRINTER_URI` | `ipp://192.168.10.86:631` | IPP 打印机地址（无路径，客户端自动补 `/`；注意：是 `PRINTER_URI`，不是 IPP_PRINTER） |
 | `PRINTER_NAME` | `KONICA MINOLTA bizhub C368` | 显示用打印机名（历史表与状态回退值） |
 | `LPR_HOST` | `192.168.10.86` | LPR 兜底主机 |
 | `LPR_PORT` | `515` | LPR 兜底端口 |
@@ -68,7 +68,7 @@ curl -s localhost:8088/api/printer/status
 | GET | `/api/health` | 健康检查 |
 | POST | `/api/uploads` | 上传文件，转 PDF，返回 upload_id / 页数 / 预览地址 |
 | GET | `/api/uploads/{upload_id}/pdf` | 预览用 PDF |
-| POST | `/api/prints` | 提交打印（份数/双面/纸张/页码范围），写入历史 |
+| POST | `/api/prints` | 提交打印（份数/双面/纸张/页码范围/缩放 scale_percent 10–400%），写入历史 |
 | GET | `/api/printer/status` | 打印机状态（离线时 HTTP 200 + `online:false`） |
 | GET | `/api/history?limit=50` | 打印历史，按提交倒序 |
 
@@ -78,6 +78,7 @@ curl -s localhost:8088/api/printer/status
 
 - [ ] PDF 单页 1 份：真实出纸，份数正确
 - [ ] DOC/XLS 经 LibreOffice 转换后实纸（PDF 与转换两条分支都走通）
+- [ ] 容器内执行 `uv run pytest tests/test_converter.py`（不 skip）并完成一次真实 DOCX→PDF 转换
 - [ ] 双面-长边 / 双面-短边 翻页方向正确
 - [ ] A3 纸张实纸（若打印机已装 A3）
 - [ ] 页面范围（如 `1-3,5`）只出选中页、顺序正确
@@ -101,7 +102,7 @@ DATA_DIR=/tmp/lan-print uv run uvicorn app.main:app --port 8088
 ## 已知限制
 
 - **无任何认证/鉴权**：仅建议在可信局域网使用
-- **暂存文件不自动清理**：`/data/uploads/` 下的原件与转换结果会累积，需定期手动清理
+- **暂存文件不自动清理**：`/data/uploads/` 下成功转换后的原件与转换结果会累积，需定期手动清理（转换失败的半成品已写入即当场清理）
 - **LPR 兜底不携带打印参数**：降级 LPR 时副本数/双面/纸张按打印机默认出（IPP 才带 Job Template 属性）
 - **LPR 队列名须匹配**：默认 `lp`，与打印机不符时兜底会失败（`LPR_QUEUE` 覆盖）
 - **真机全面实测未完成**：出纸质量、双面方向、A3 等项目见上方人工验证清单

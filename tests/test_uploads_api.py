@@ -65,6 +65,19 @@ def test_upload_renamed_garbage_is_readable_400(tmp_path, monkeypatch):
     assert "detail" in r.json()
 
 
+def test_upload_convert_failure_cleans_staged(tmp_path, monkeypatch):
+    """转换失败 → 400 且清理 .orig/.staged/.name 半成品，失败重试不累积垃圾。"""
+    client = _client(tmp_path, monkeypatch)
+    r = client.post(
+        "/api/uploads",
+        files={"file": ("bad.docx", b"not a real docx", "application/octet-stream")},
+    )
+    assert r.status_code == 400
+    assert "detail" in r.json()
+    uploads = tmp_path / "uploads"
+    assert list(uploads.iterdir()) == [], "失败后 uploads 目录不应残留任何半成品"
+
+
 def test_preview_404_unknown_id(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     r = client.get(f"/api/uploads/{'0' * 32}/pdf")

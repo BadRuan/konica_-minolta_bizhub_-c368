@@ -79,6 +79,11 @@ async def upload(file: UploadFile = File(...)) -> dict[str, object]:
     try:
         pdf = convert_to_pdf(staged, settings=settings, timeout=settings.convert_timeout)
     except ConvertError as exc:
+        # 转换失败：清理已写入的半成品，失败重试不累积垃圾
+        # （成功后的暂存清理仍按 README「不自动清理」处理）
+        orig.unlink(missing_ok=True)
+        staged.unlink(missing_ok=True)
+        (uploads_dir / f"{upload_id}.name").unlink(missing_ok=True)
         raise BusinessError(str(exc)) from exc
     if staged != pdf:
         staged.unlink(missing_ok=True)  # 非 pdf 的中间副本转换后即弃

@@ -165,6 +165,26 @@ def test_scale_percent_out_of_range_400_no_history(tmp_path, monkeypatch):
     assert client.get("/api/history").json()["items"] == []
 
 
+def test_copies_over_999_400_no_history(tmp_path, monkeypatch):
+    """份数超过上限 999 → 400 中文错误、不提交打印、不写历史（防手滑出纸）。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path)
+    captured = _capture_print(monkeypatch)
+
+    for bad in (1000, 10**9):
+        r = client.post("/api/prints", json={
+            "upload_id": up["upload_id"],
+            "copies": bad,
+        })
+        assert r.status_code == 400
+        detail = r.json()["detail"]
+        assert "份数" in detail            # 中文错误
+        assert str(bad) in detail          # 点名越界值
+    assert captured == []                  # 绝不触发打印
+    assert client.get("/api/history").json()["items"] == []
+
+
 def test_scale_percent_scales_submission(tmp_path, monkeypatch):
     """scale_percent=50：提交缩放后的 PDF（页面尺寸减半），生成缩放文件且不覆盖原文件。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)

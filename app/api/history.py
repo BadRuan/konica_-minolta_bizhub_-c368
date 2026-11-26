@@ -1,7 +1,7 @@
 # app/api/history.py
 """打印历史查询 API。"""
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
 from app.repository.jobs import default_db_path, list_jobs
 
@@ -17,6 +17,6 @@ def get_client_ip(request: Request) -> str:
 
 
 @router.get("/api/history")
-def get_history(limit: int = 50) -> dict[str, object]:
+def get_history(limit: int = Query(50, ge=1, le=500)) -> dict[str, object]:
     """按时间倒序返回最近 limit 条打印历史。"""
     return {"items": [item.model_dump() for item in list_jobs(default_db_path(), limit)]}

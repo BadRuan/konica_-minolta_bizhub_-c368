@@ -51,10 +51,21 @@ def test_history_api_returns_items(tmp_path, monkeypatch):
     assert items[0]["copies"] == 1
     assert items[0]["duplex"] == "单面"
     assert items[0]["client_ip"] == "10.0.0.5"
-    # limit 查询参数
-    r2 = client.get("/api/history?limit=0")
+    # limit 查询参数（边界内生效）
+    r2 = client.get("/api/history?limit=1")
     assert r2.status_code == 200
-    assert r2.json()["items"] == []
+    assert len(r2.json()["items"]) == 1
+
+
+def test_history_api_limit_out_of_range_422(tmp_path, monkeypatch):
+    """limit 越界（0 / 负数 / 超上限）→ 422；负数尤其不能让 SQLite LIMIT -1 拉全表。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    insert_job(default_db_path(), _job("报表.pdf", "2026-11-26T09:00:00+08:00"))
+    client = TestClient(app)
+    for bad in ("-1", "0", "501"):
+        r = client.get(f"/api/history?limit={bad}")
+        assert r.status_code == 422, f"limit={bad} 应被拒绝"
+        assert "limit" in str(r.json()["detail"])
 
 
 def test_list_jobs_orders_by_submitted_at_desc(tmp_path):

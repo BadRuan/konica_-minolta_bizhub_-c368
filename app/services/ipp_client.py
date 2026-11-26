@@ -90,9 +90,8 @@ class IppClient:
         self, pdf_bytes: bytes, job_name: str, *, copies: int, sides: str, media: str
     ) -> int:
         """Print-Job：提交 PDF 打印作业，返回 job-id。"""
-        # shortcut：job-template 属性（job-name/copies/sides/media）目前与 operation 组
-        # 同组编码；严格按 RFC 8011 应放入独立的 job-attributes 组（tag 0x02）。
-        # 本阶段不实际调用，首次真实打印若被打印机拒绝再升级（需 ipp_codec 支持多属性组）。
+        # job-template 属性（job-name/copies/sides/media）已按 RFC 8011 编入独立的
+        # job-attributes 属性组（tag 0x02），与 operation 组（0x01）分离编码。
         resp = self._request(
             OP_PRINT_JOB,
             {

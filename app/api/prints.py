@@ -63,6 +63,8 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
             raise BusinessError(str(exc)) from exc
     if payload.copies < 1:
         raise BusinessError("份数至少为 1")
+    if payload.copies > 999:
+        raise BusinessError(f"份数超出范围：{payload.copies}（允许 1–999）")
     if not 10 <= payload.scale_percent <= 400:
         raise BusinessError(f"缩放比例超出范围：{payload.scale_percent}%（允许 10–400）")
     if payload.sides not in _DUPLEX_TEXT:

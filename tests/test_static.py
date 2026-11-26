@@ -161,6 +161,19 @@ def test_history_zebra_striping():
     assert "tbody tr:nth-child(even)" in css
 
 
+def test_page_range_supports_open_interval():
+    """前端 parsePageRange 与后端同语义：支持开区间 `4-`（到末页）的正则分支。"""
+    js = _app_js()
+    assert r"^(\d+)-$" in js, "app.js 应有开区间 4- 分支（与后端 parse_page_range 一致）"
+
+
+def test_copies_integer_validation_before_submit():
+    """份数提交前校验 1–999 整数（分数/越界不发请求），与缩放同款提示风格。"""
+    js = _app_js()
+    assert "Number.isInteger(copies)" in js, "份数应走 Number.isInteger 校验"
+    assert "份数必须是 1–999 的整数" in js, "非法份数应有中文提示且不发请求"
+
+
 def test_static_app_js_served():
     r = TestClient(app).get("/static/app.js")
     assert r.status_code == 200

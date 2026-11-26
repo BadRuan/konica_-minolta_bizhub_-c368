@@ -69,10 +69,16 @@ function parsePageRange(expr, total) {
   for (const part of text.split(",")) {
     const token = part.trim();
     const range = token.match(/^(\d+)-(\d+)$/);
+    const open = token.match(/^(\d+)-$/);
     if (range) {
       const [a, b] = [Number(range[1]), Number(range[2])];
       if (a < 1 || b > total || a > b) throw new Error(`页码范围越界：${token}（1-${total}）`);
       for (let i = a; i <= b; i++) pages.add(i);
+    } else if (open) {
+      // 开区间：`4-` 表示到末页（与后端 parse_page_range 一致）
+      const a = Number(open[1]);
+      if (a < 1 || a > total) throw new Error(`页码越界：${token}（1-${total}）`);
+      for (let i = a; i <= total; i++) pages.add(i);
     } else if (/^\d+$/.test(token)) {
       const n = Number(token);
       if (n < 1 || n > total) throw new Error(`页码越界：${token}（1-${total}）`);
@@ -156,10 +162,18 @@ $("print-btn").addEventListener("click", async () => {
     msg.textContent = "缩放比例必须是 10–400 的整数百分比";
     return;
   }
+  // 份数：1–999 的整数，非法（分数/越界）不发请求；空输入沿用默认 1
+  const copiesRaw = $("copies").value.trim();
+  const copies = copiesRaw === "" ? 1 : Number(copiesRaw);
+  if (!Number.isInteger(copies) || copies < 1 || copies > 999) {
+    msg.className = "msg error";
+    msg.textContent = "份数必须是 1–999 的整数";
+    return;
+  }
   const payload = {
     upload_id: state.uploadId,
     filename: state.filename,
-    copies: Number($("copies").value) || 1,
+    copies: copies,
     sides: $("sides").value,
     paper_size: $("paper-size").value,
     page_range: pageRange,
