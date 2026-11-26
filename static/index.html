@@ -63,6 +63,9 @@
           <label>页面范围
             <input type="text" id="page-range" placeholder="空 = 全部，如 1-3,5">
           </label>
+          <label>缩放比例
+            <input type="number" id="scale-percent" value="100" min="10" max="400" step="1">
+          </label>
         </div>
         <div class="row">
           <button id="print-btn" class="primary">打印</button>
@@ -103,7 +106,7 @@
   </main>
 
   <!-- 页脚版权（固定在页面底部） -->
-  <footer class="site-footer">© 2026 阮福民给予DeekSeek Harness开发</footer>
+  <footer class="site-footer">© 2026 阮福民基于DeepSeek Harness开发</footer>
 
   <!-- pdf.js 预览库：本地 vendor 版本（static/vendor/pdfjs/，scripts/fetch_pdfjs.sh 拉取） -->
   <script src="/static/vendor/pdfjs/pdf.min.js"></script>

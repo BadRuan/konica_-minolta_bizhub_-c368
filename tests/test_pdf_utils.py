@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 from pypdf import PdfReader, PdfWriter
 
-from app.services.pdf_utils import PageRangeError, extract_pages, page_count, parse_page_range
+from app.services.pdf_utils import (
+    PageRangeError,
+    extract_pages,
+    page_count,
+    parse_page_range,
+    scale_pdf,
+)
 
 
 def _make_pdf(path: Path, pages: int) -> Path:
@@ -99,3 +105,22 @@ def test_parse_open_ended_beyond_total_is_out_of_range():
 def test_parse_reversed_still_reports_reversed():
     with pytest.raises(PageRangeError, match="反序"):
         parse_page_range("5-2", 10)
+
+
+def test_scale_pdf_scales_page_dimensions(tmp_path: Path):
+    """scale_pdf 按百分比缩放：页面宽高同比例变化（50% 减半、200% 加倍）。"""
+    pdf_in = tmp_path / "src.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=100)
+    with pdf_in.open("wb") as fh:
+        writer.write(fh)
+
+    out50 = scale_pdf(pdf_in, 50, tmp_path / "out50.pdf")
+    box50 = PdfReader(str(out50)).pages[0].mediabox
+    assert float(box50.width) == 100.0
+    assert float(box50.height) == 50.0
+
+    out200 = scale_pdf(pdf_in, 200, tmp_path / "out200.pdf")
+    box200 = PdfReader(str(out200)).pages[0].mediabox
+    assert float(box200.width) == 400.0
+    assert float(box200.height) == 200.0

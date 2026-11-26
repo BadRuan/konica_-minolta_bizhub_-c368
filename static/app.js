@@ -147,6 +147,15 @@ $("print-btn").addEventListener("click", async () => {
     msg.textContent = err.message;
     return;
   }
+  // 缩放比例：10–400 的整数百分比，非法或超范围不发请求
+  const scaleRaw = $("scale-percent").value.trim();
+  const scalePercent = Number(scaleRaw);
+  if (!/^\d+$/.test(scaleRaw) || !Number.isInteger(scalePercent)
+      || scalePercent < 10 || scalePercent > 400) {
+    msg.className = "msg error";
+    msg.textContent = "缩放比例必须是 10–400 的整数百分比";
+    return;
+  }
   const payload = {
     upload_id: state.uploadId,
     filename: state.filename,
@@ -154,6 +163,7 @@ $("print-btn").addEventListener("click", async () => {
     sides: $("sides").value,
     paper_size: $("paper-size").value,
     page_range: pageRange,
+    scale_percent: scalePercent,
   };
   $("print-btn").disabled = true;
   msg.className = "msg";

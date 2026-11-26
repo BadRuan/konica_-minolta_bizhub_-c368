@@ -1,10 +1,12 @@
 # tests/test_prints_api.py
 """打印提交 API 测试：写历史、非法页码范围、IPP 失败降级 LPR。"""
 
+from io import BytesIO
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 
 from app.config import settings
 from app.main import app
@@ -113,3 +115,79 @@ def test_ipp_failure_falls_back_to_lpr(tmp_path, monkeypatch):
     assert lpr_calls[0][2] == up["filename"]
     items = client.get("/api/history").json()["items"]
     assert items[0]["status"] == "submitted"
+
+
+def _capture_print(monkeypatch) -> list:
+    """monkeypatch 掉 Print-Job，捕获每次提交的 pdf 字节。"""
+    captured: list = []
+
+    def _capture(self, pdf_bytes, *a, **k):
+        captured.append(pdf_bytes)
+        return 42
+
+    monkeypatch.setattr(IppClient, "print_job", _capture)
+    return captured
+
+
+@pytest.mark.parametrize("extra", [{}, {"scale_percent": 100}])
+def test_scale_percent_100_submits_original(tmp_path, monkeypatch, extra):
+    """缺省 scale_percent=100（及显式 100）：提交原文件字节，不产生缩放文件。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path)
+    captured = _capture_print(monkeypatch)
+
+    r = client.post("/api/prints", json={"upload_id": up["upload_id"], **extra})
+    assert r.status_code == 200
+
+    original = (tmp_path / "uploads" / f"{up['upload_id']}.pdf").read_bytes()
+    assert captured == [original]
+    assert list((tmp_path / "uploads").glob("*_scaled*.pdf")) == []
+
+
+def test_scale_percent_out_of_range_400_no_history(tmp_path, monkeypatch):
+    """缩放比例越界 → 400 中文错误、不提交打印、不写历史。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path)
+    captured = _capture_print(monkeypatch)
+
+    for bad in (500, 5):
+        r = client.post("/api/prints", json={
+            "upload_id": up["upload_id"],
+            "scale_percent": bad,
+        })
+        assert r.status_code == 400
+        detail = r.json()["detail"]
+        assert "缩放" in detail          # 中文错误
+        assert str(bad) in detail        # 点名越界值
+    assert captured == []                # 绝不触发打印
+    assert client.get("/api/history").json()["items"] == []
+
+
+def test_scale_percent_scales_submission(tmp_path, monkeypatch):
+    """scale_percent=50：提交缩放后的 PDF（页面尺寸减半），生成缩放文件且不覆盖原文件。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path)       # 1 页 200x200 空白页
+    captured = _capture_print(monkeypatch)
+
+    r = client.post("/api/prints", json={
+        "upload_id": up["upload_id"],
+        "scale_percent": 50,
+    })
+    assert r.status_code == 200
+    assert len(captured) == 1
+
+    # 提交的字节是缩放后的 PDF：宽高各减半
+    box = PdfReader(BytesIO(captured[0])).pages[0].mediabox
+    assert float(box.width) == 100.0
+    assert float(box.height) == 100.0
+
+    uploads = tmp_path / "uploads"
+    scaled = uploads / f"{up['upload_id']}_scaled50.pdf"
+    assert scaled.is_file()             # 缩放文件命名可区分
+    # 原文件不被覆盖：仍为 200x200
+    original_box = PdfReader(str(uploads / f"{up['upload_id']}.pdf")).pages[0].mediabox
+    assert float(original_box.width) == 200.0
+    assert float(original_box.height) == 200.0

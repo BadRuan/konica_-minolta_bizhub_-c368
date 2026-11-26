@@ -9,7 +9,7 @@ from app.main import app
 # 打印 + 状态合并为同一页面（同一 HTML 文档、同一标签页），历史独立
 VIEW_IDS = ("view-print", "view-preview", "view-status", "view-history")
 
-FOOTER_COPYRIGHT = "© 2026 阮福民给予DeekSeek Harness开发"
+FOOTER_COPYRIGHT = "© 2026 阮福民基于DeepSeek Harness开发"
 
 
 def _index_html() -> str:
@@ -35,8 +35,20 @@ def test_index_served_with_pdfjs_and_views():
 
 
 def test_footer_copyright_present():
-    """页脚固定版权说明，按用户原文逐字（含 DeekSeek 拼写）。"""
+    """页脚固定版权说明，按用户原文逐字（基于 + DeepSeek 拼写正确）。"""
     assert FOOTER_COPYRIGHT in _index_html()
+
+
+def test_scale_percent_input_present():
+    """打印设置含缩放比例输入框（10–400，默认 100），前端提交 scale_percent。"""
+    html = _index_html()
+    assert "缩放比例" in html
+    assert 'id="scale-percent"' in html
+    assert 'min="10"' in html
+    assert 'max="400"' in html
+    assert 'value="100"' in html
+    js = _app_js()
+    assert "scale_percent" in js
 
 
 def test_status_and_print_merged_on_one_page():

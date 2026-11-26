@@ -1,4 +1,4 @@
-"""页面范围解析与 PDF 抽页工具。"""
+"""页面范围解析、PDF 抽页与缩放工具。"""
 
 from __future__ import annotations
 
@@ -88,6 +88,23 @@ def extract_pages(pdf_in: Path, pages: list[int], pdf_out: Path) -> Path:
         if not 1 <= page <= total:
             raise PageRangeError(f"页码 {page} 超出范围 1-{total}")
         writer.add_page(reader.pages[page - 1])
+    with pdf_out.open("wb") as fh:
+        writer.write(fh)
+    return pdf_out
+
+
+def scale_pdf(pdf_in: Path, scale_percent: int, pdf_out: Path) -> Path:
+    """按百分比缩放 PDF：页面内容与页面尺寸同比例变化，写入 ``pdf_out`` 并返回路径。
+
+    使用 pypdf 的 ``PageObject.scale_by``（内容做 CTM 变换、各页面框同步缩放）。
+    ``scale_percent == 100`` 时调用方应跳过本函数，避免无谓重写。
+    """
+    factor = scale_percent / 100.0
+    reader = PdfReader(str(pdf_in))
+    writer = PdfWriter()
+    for page in reader.pages:
+        page.scale_by(factor)
+        writer.add_page(page)
     with pdf_out.open("wb") as fh:
         writer.write(fh)
     return pdf_out

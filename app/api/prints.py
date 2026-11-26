@@ -13,7 +13,13 @@ from app.models import BusinessError, JobCreate, PrintRequest
 from app.repository.jobs import default_db_path, insert_job
 from app.services import lpr_client
 from app.services.ipp_client import IppClient, IppError
-from app.services.pdf_utils import PageRangeError, extract_pages, page_count, parse_page_range
+from app.services.pdf_utils import (
+    PageRangeError,
+    extract_pages,
+    page_count,
+    parse_page_range,
+    scale_pdf,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -57,6 +63,8 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
             raise BusinessError(str(exc)) from exc
     if payload.copies < 1:
         raise BusinessError("份数至少为 1")
+    if not 10 <= payload.scale_percent <= 400:
+        raise BusinessError(f"缩放比例超出范围：{payload.scale_percent}%（允许 10–400）")
     if payload.sides not in _DUPLEX_TEXT:
         raise BusinessError(f"不支持的单双面选项：{payload.sides}（one-sided / "
                             "two-sided-long-edge / two-sided-short-edge）")
@@ -67,6 +75,14 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
     if pages is not None:
         doc_path = pdf_path.with_name(f"{payload.upload_id}.range.pdf")
         extract_pages(pdf_path, pages, doc_path)
+    if payload.scale_percent != 100:
+        # 缩放后的临时文件与上传同目录、命名可区分，不覆盖原文件；
+        # IPP 与 LPR 两条路径共用其字节
+        doc_path = scale_pdf(
+            doc_path,
+            payload.scale_percent,
+            pdf_path.with_name(f"{payload.upload_id}_scaled{payload.scale_percent}.pdf"),
+        )
     pdf_bytes = doc_path.read_bytes()
 
     status, ipp_job_id, detail = "submitted", None, None
