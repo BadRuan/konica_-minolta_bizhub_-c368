@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app.api.history import router as history_router
+from app.api.printer import router as printer_router
 from app.api.prints import router as prints_router
 from app.api.uploads import router as uploads_router
 from app.models import BusinessError
@@ -23,6 +24,7 @@ app = FastAPI(title="LAN Print Service", lifespan=lifespan)
 app.include_router(history_router)
 app.include_router(uploads_router)
 app.include_router(prints_router)
+app.include_router(printer_router)
 
 
 @app.exception_handler(BusinessError)
