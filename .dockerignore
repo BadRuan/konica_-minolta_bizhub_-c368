@@ -1,0 +1,12 @@
+# 构建上下文排除：只把运行所需文件放进镜像
+.venv
+.git
+.superpowers
+.pytest_cache
+__pycache__
+*.pyc
+*.db
+data
+static/vendor
+tests
+docs
