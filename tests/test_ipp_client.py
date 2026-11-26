@@ -1,5 +1,6 @@
-"""IPP 客户端测试：URI 解析、状态映射、离线假服务器收发，以及真机只读探测。"""
+"""IPP 客户端测试：URI 解析、状态映射、离线假 HTTP 服务器收发，以及真机只读探测。"""
 
+import http.server
 import socket
 import struct
 import threading
@@ -62,7 +63,7 @@ def test_parse_status_state_mapping():
     assert parse_status({}).state == "unknown"
 
 
-# ---------- 离线收发（本地假 IPP 服务器） ----------
+# ---------- 离线收发（本地假 IPP-over-HTTP 服务器） ----------
 
 def _attr(tag: int, name: bytes, value: bytes) -> bytes:
     """手工拼一个属性：value-tag + name-len(2B) + name + value-len(2B) + value。"""
@@ -81,59 +82,85 @@ def _ipp_packet(status: int, request_id: int, attrs: bytes) -> bytes:
     )
 
 
-class _FakePrinter:
-    """本地假 IPP 服务器：记录收到的请求字节，静默片刻后回一个预设响应。"""
+class _FakeHttpPrinter:
+    """本地假 IPP-over-HTTP 服务器：记录请求行/头/体，回一个预设 IPP 响应。"""
 
     def __init__(self, response: bytes) -> None:
         self.response = response
-        self.received = b""
-        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._sock.bind(("127.0.0.1", 0))
-        self._sock.listen(1)
-        self.port = self._sock.getsockname()[1]
-        self._thread = threading.Thread(target=self._serve, daemon=True)
-        self._thread.start()
+        self.method = ""
+        self.path = ""
+        self.headers: dict[str, str] = {}
+        self.received = b""  # 请求体（IPP 字节）
+        outer = self
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args: object) -> None:
+                pass  # 测试保持安静
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                outer.method = self.command
+                outer.path = self.path
+                outer.headers = {k.lower(): v for k, v in self.headers.items()}
+                outer.received = self.rfile.read(length)
+                body = outer.response
+                self.send_response(200)
+                self.send_header("Content-Type", "application/ipp")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.port = self._server.server_address[1]
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
     @property
     def uri(self) -> str:
         return f"ipp://127.0.0.1:{self.port}"
 
-    def _serve(self) -> None:
-        conn, _ = self._sock.accept()
-        with conn:
-            conn.settimeout(0.5)
-            try:
-                while True:
-                    chunk = conn.recv(65536)
-                    if not chunk:
-                        break
-                    self.received += chunk
-            except socket.timeout:
-                pass  # 请求已收完，客户端在等响应
-            conn.sendall(self.response)
-        self._sock.close()
 
-
-def test_get_attributes_over_socket():
+def test_get_attributes_posts_ipp_over_http():
     response = _ipp_packet(
         0x0000,
         1,
         _attr(0x47, b"attributes-charset", b"utf-8")
         + _attr(0x23, b"printer-state", struct.pack(">i", 3)),
     )
-    server = _FakePrinter(response)
+    server = _FakeHttpPrinter(response)
     client = IppClient(server.uri)
     attrs = client.get_attributes()
-    assert attrs["printer-state"][0][1] == 3
-    # 请求必须是 Get-Printer-Attributes（0x000B）并带 printer-uri
+    # HTTP 传输契约：POST + Content-Type: application/ipp + 精确 Content-Length
+    assert server.method == "POST"
+    assert server.headers.get("content-type") == "application/ipp"
+    assert int(server.headers.get("content-length", "0")) == len(server.received)
+    assert server.path == "/"  # URI 无 path 时默认 POST 到 /
+    # 请求体必须是 Get-Printer-Attributes（0x000B）并带 printer-uri
     assert server.received[2:4] == b"\x00\x0b"
     assert b"printer-uri" in server.received
+    # 响应体被解码为属性
+    assert attrs["printer-state"][0][1] == 3
+
+
+def test_post_uses_path_from_uri():
+    response = _ipp_packet(0x0000, 1, b"")
+    server = _FakeHttpPrinter(response)
+    client = IppClient(f"{server.uri}/printers/lp")
+    client.get_attributes()
+    assert server.path == "/printers/lp"
+
+
+def test_printer_uri_gets_root_path_when_uri_has_none():
+    response = _ipp_packet(0x0000, 1, b"")
+    server = _FakeHttpPrinter(response)
+    client = IppClient(server.uri)  # uri 无 path（形如 ipp://host:631）
+    client.get_attributes()
+    # C368 对“显式端口 + 空路径”的 printer-uri 回 0x0406，请求里必须补上根路径 /
+    assert (server.uri + "/").encode() in server.received
 
 
 def test_get_attributes_non_success_status_raises():
     response = _ipp_packet(0x0406, 1, b"")  # client-error-not-possible
-    server = _FakePrinter(response)
+    server = _FakeHttpPrinter(response)
     client = IppClient(server.uri)
     with pytest.raises(IppError, match="状态码"):
         client.get_attributes()
@@ -141,7 +168,7 @@ def test_get_attributes_non_success_status_raises():
 
 def test_print_job_builds_request_and_returns_job_id():
     response = _ipp_packet(0x0000, 1, _attr(0x21, b"job-id", struct.pack(">i", 42)))
-    server = _FakePrinter(response)
+    server = _FakeHttpPrinter(response)
     client = IppClient(server.uri)
     document = b"%PDF-1.4 fake"
     job_id = client.print_job(
@@ -155,6 +182,8 @@ def test_print_job_builds_request_and_returns_job_id():
     assert b"copies" in request
     assert b"document-format" in request and b"application/pdf" in request
     assert request.endswith(document)  # 文档跟在 end-of-attributes 之后
+    # 整个请求体（IPP + 文档）必须与 Content-Length 一致
+    assert int(server.headers.get("content-length", "0")) == len(request)
 
 
 # ---------- 传输错误 ----------
@@ -186,15 +215,22 @@ def test_timeout_raises_ipp_error():
         sock.close()
 
 
+def test_empty_http_body_raises_ipp_error():
+    server = _FakeHttpPrinter(b"")
+    client = IppClient(server.uri)
+    with pytest.raises(IppError, match="空响应"):
+        client.get_attributes()
+
+
 # ---------- 真机只读探测 ----------
 
 def test_get_attributes_against_real_printer():
-    """只读探测 Get-Printer-Attributes，不打印；不可达时跳过。"""
+    """只读探测 Get-Printer-Attributes（IPP-over-HTTP），不打印；不可达时跳过。"""
     client = IppClient(PRINTER_URI, timeout=3.0)
     try:
         attrs = client.get_attributes()
     except IppError as exc:
-        pytest.skip(f"真机探测未成功（raw TCP 被对端关闭）：{exc}")
+        pytest.skip(f"真机探测未成功：{exc}")
     status = parse_status(attrs)
     assert "printer-state" in attrs
     assert status.state in {"idle", "processing", "stopped", "unknown"}

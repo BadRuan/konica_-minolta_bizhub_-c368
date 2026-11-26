@@ -1,7 +1,7 @@
-"""IPP 客户端：TCP 直连打印机，支持状态查询（Get-Printer-Attributes）与 Print-Job 提交。"""
+"""IPP 客户端：IPP-over-HTTP 直连打印机，支持状态查询（Get-Printer-Attributes）与 Print-Job 提交。"""
 
+import http.client
 import logging
-import socket
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -56,12 +56,15 @@ def parse_status(attributes: dict[str, list[tuple[str, object]]]) -> PrinterStat
 
 
 class IppClient:
-    """IPP 客户端：每次请求新建一条 TCP 连接，同步收发。"""
+    """IPP 客户端：每次请求新建一条 HTTP 连接（IPP-over-HTTP POST），同步收发。"""
 
     def __init__(self, uri: str, timeout: float = 5.0) -> None:
         """uri 形如 ipp://host:631/path；timeout 为单次连接/收发的超时秒数。"""
         self.uri = uri
-        self.host, self.port, _path = parse_ipp_uri(uri)
+        self.host, self.port, path = parse_ipp_uri(uri)
+        self._path = path or "/"  # URI 未给 path 时 POST 到根路径
+        # C368 拒绝"显式端口 + 空路径"的 printer-uri（回 0x0406），与 POST 路径同样补根路径
+        self._printer_uri = uri if path else f"{uri}/"
         self.timeout = timeout
         self._request_id = 0
 
@@ -70,7 +73,7 @@ class IppClient:
         resp = self._request(OP_GET_PRINTER_ATTRIBUTES, {
             "attributes-charset": "utf-8",
             "attributes-natural-language": "zh-cn",
-            "printer-uri": self.uri,
+            "printer-uri": self._printer_uri,
         })
         return resp.attributes
 
@@ -86,7 +89,7 @@ class IppClient:
             {
                 "attributes-charset": "utf-8",
                 "attributes-natural-language": "zh-cn",
-                "printer-uri": self.uri,
+                "printer-uri": self._printer_uri,
                 "job-name": job_name,
                 "copies": copies,
                 "sides": sides,
@@ -103,35 +106,47 @@ class IppClient:
     def _request(
         self, op: int, attributes: dict[str, object], document: bytes = b""
     ) -> IppResponse:
-        """发起一次 IPP 请求：连接、发送、收全响应并解码，非成功状态抛 IppError。"""
+        """发起一次 IPP 请求：HTTP POST、读全响应体并解码，非成功状态抛 IppError。"""
         self._request_id += 1
         packet = encode_operation(op, self._request_id, attributes) + document
         logger.debug(
             "发送 IPP 请求：op=0x%04X，request_id=%d，共 %d 字节", op, self._request_id, len(packet)
         )
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         try:
-            with socket.create_connection((self.host, self.port), timeout=self.timeout) as sock:
-                sock.sendall(packet)
-                buffer = bytearray()
-                resp: IppResponse | None = None
-                while True:
-                    chunk = sock.recv(4096)
-                    if not chunk:
-                        break
-                    buffer += chunk
-                    try:
-                        resp = decode_response(bytes(buffer))
-                    except ValueError:
-                        continue  # 报文尚未收全，继续接收
-                    break
+            conn.request(
+                "POST",
+                self._path,
+                body=packet,
+                headers={
+                    "Content-Type": "application/ipp",
+                    "Content-Length": str(len(packet)),
+                },
+            )
+            http_resp = conn.getresponse()
+            body = http_resp.read()
         except TimeoutError as exc:
             raise IppError(
                 f"连接打印机 {self.host}:{self.port} 超时（超过 {self.timeout} 秒）"
             ) from exc
         except OSError as exc:
             raise IppError(f"连接打印机 {self.host}:{self.port} 失败：{exc}") from exc
-        if resp is None:
-            raise IppError(f"打印机 {self.host}:{self.port} 响应不完整（收到 {len(buffer)} 字节）")
+        except http.client.HTTPException as exc:
+            raise IppError(f"打印机 {self.host}:{self.port} 的 HTTP 响应非法：{exc}") from exc
+        finally:
+            conn.close()
+        if http_resp.status != 200:
+            raise IppError(
+                f"打印机 {self.host}:{self.port} 返回 HTTP {http_resp.status}，预期 200"
+            )
+        if not body:
+            raise IppError(f"打印机 {self.host}:{self.port} 返回空响应体")
+        try:
+            resp = decode_response(body)
+        except ValueError as exc:
+            raise IppError(
+                f"打印机 {self.host}:{self.port} 的 IPP 响应无法解码：{exc}"
+            ) from exc
         if resp.status_code != 0:
             raise IppError(
                 f"IPP 操作 0x{op:04X} 被打印机拒绝，状态码 0x{resp.status_code:04X}"
