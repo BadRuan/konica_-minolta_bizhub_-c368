@@ -1,0 +1,82 @@
+"""页面范围解析与 PDF 抽页测试（Review Focus #2）。"""
+
+from pathlib import Path
+
+import pytest
+from pypdf import PdfReader, PdfWriter
+
+from app.services.pdf_utils import PageRangeError, extract_pages, page_count, parse_page_range
+
+
+def _make_pdf(path: Path, pages: int) -> Path:
+    """生成多页 PDF，第 i 页宽度为 72+10*i，用宽度区分页序。"""
+    writer = PdfWriter()
+    for i in range(pages):
+        writer.add_blank_page(width=72 + 10 * i, height=72)
+    with path.open("wb") as fh:
+        writer.write(fh)
+    return path
+
+
+def test_parse_empty_returns_all():
+    assert parse_page_range("", 5) == [1, 2, 3, 4, 5]
+
+
+def test_parse_comma_and_range():
+    assert parse_page_range("1-3,5", 10) == [1, 2, 3, 5]
+
+
+def test_parse_single_page_and_dedupe_sorted():
+    assert parse_page_range("5,3,3,4-5", 10) == [3, 4, 5]
+
+
+def test_parse_open_ended_range():
+    assert parse_page_range("4-", 6) == [4, 5, 6]
+
+
+def test_parse_out_of_range_raises():
+    with pytest.raises(PageRangeError):
+        parse_page_range("1-99", 5)
+
+
+def test_parse_reversed_range_raises():
+    with pytest.raises(PageRangeError):
+        parse_page_range("5-2", 10)
+
+
+def test_parse_garbage_raises():
+    with pytest.raises(PageRangeError):
+        parse_page_range("abc", 5)
+
+
+def test_parse_zero_page_raises():
+    with pytest.raises(PageRangeError):
+        parse_page_range("0", 5)
+
+
+def test_page_range_error_is_valueerror():
+    assert issubclass(PageRangeError, ValueError)
+
+
+def test_page_count(tmp_path):
+    pdf = _make_pdf(tmp_path / "five.pdf", 5)
+    assert page_count(pdf) == 5
+
+
+def test_extract_pages_produces_subset(tmp_path):
+    pdf_in = _make_pdf(tmp_path / "five.pdf", 5)
+    pdf_out = tmp_path / "out.pdf"
+    result = extract_pages(pdf_in, [1, 3], pdf_out)
+    assert result == pdf_out
+    reader = PdfReader(str(pdf_out))
+    widths = [float(p.mediabox.width) for p in reader.pages]
+    assert widths == [72.0, 92.0]  # 顺序：第 1 页在前、第 3 页在后
+
+
+def test_extract_full_is_copy(tmp_path):
+    pdf_in = _make_pdf(tmp_path / "five.pdf", 5)
+    pdf_out = tmp_path / "full.pdf"
+    extract_pages(pdf_in, [1, 2, 3, 4, 5], pdf_out)
+    reader = PdfReader(str(pdf_out))
+    assert [float(p.mediabox.width) for p in reader.pages] == [72.0, 82.0, 92.0, 102.0, 112.0]
+    assert pdf_out.stat().st_size > 0
