@@ -156,7 +156,7 @@ def test_get_attributes_against_real_printer():  # 标记 read-only
 
 - [ ] **Step 3: 实现 `app/services/ipp_client.py`**
 
-socket 直连（TCP，非 HTTP 层封装）。Get-Printer-Attributes 请求带 attributes-charset/attributes-natural-language/printer-uri。`print_job` 用 op=0x0002，带 job-template 属性（copies、sides、media、job-name）+ document 用 `application/pdf`；**函数写完整但本阶段不调用**（设计 §1.1 决策 3）。
+传输层为 IPP-over-HTTP：向 `printer_uri` 的 host:port 发 HTTP POST（`Content-Type: application/ipp`、`Content-Length` 精确、请求体即 IPP 字节流），响应 body 即 IPP 响应字节。原"socket 直连（非 HTTP 封装）"假设经真机探测证伪（2026-11-26 实测 C368:631 为 HTTP 服务，raw TCP 连接被对端立即关闭；IPP-over-HTTP POST 到 `/` 返回 status=0x0000、135 属性）。路径用 `parse_ipp_uri` 得出（默认 `/`）。Get-Printer-Attributes 请求带 attributes-charset/attributes-natural-language/printer-uri。`print_job` 用 op=0x0002，带 job-template 属性（copies、sides、media、job-name）+ document 用 `application/pdf`；**函数写完整但本阶段不调用**（设计 §1.1 决策 3）。真实打印仍由 README 人工验证清单执行。
 
 - [ ] **Step 4: 运行确认通过** `uv run pytest -v` Expected: PASS（真机用例 skip 或 pass 均可，但必须展示真实响应解析结果）
 
