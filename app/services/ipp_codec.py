@@ -64,15 +64,43 @@ class IppResponse:
     attributes: dict[str, list[tuple[str, object]]] = field(default_factory=dict)
 
 
-def encode_operation(op: int, request_id: int, attributes: dict[str, object]) -> bytes:
-    """把操作与属性打包为 IPP 请求报文（版本 2.0，单个 operation-attributes 组）。
+# Job Template 属性（RFC 8011 表 2）：必须编入 0x02 job-attributes 组，
+# 严格校验的打印机（如 bizhub C368）会拒绝把它们放在 operation 组里。
+_JOB_TEMPLATE_ATTRS = frozenset({
+    "copies",
+    "media",
+    "media-type",
+    "media-source",
+    "sides",
+    "finishings",
+    "number-up",
+    "orientation-requested",
+    "print-color-mode",
+    "print-quality",
+    "print-scaling",
+    "output-bin",
+    "printer-resolution",
+})
 
+
+def encode_operation(op: int, request_id: int, attributes: dict[str, object]) -> bytes:
+    """把操作与属性打包为 IPP 请求报文（版本 2.0）。
+
+    属性按 RFC 8010 分组：Job Template 属性（见 _JOB_TEMPLATE_ATTRS）进
+    0x02 job-attributes 组，其余（charset/uri 等）进 0x01 operation 组；
+    组顺序保持 0x01 在前、0x02 在后，末尾 0x03。无 Job Template 属性时不发空 0x02 组。
     attributes 的值支持 str / int / bool / list（list 逐值编码为多值属性）。
     """
     out = bytearray(struct.pack(">BBHI", 2, 0, op, request_id))
     out.append(TAG_OPERATION_ATTRIBUTES)
     for name, value in attributes.items():
-        _encode_attribute(out, name, value)
+        if name not in _JOB_TEMPLATE_ATTRS:
+            _encode_attribute(out, name, value)
+    job_items = [(name, value) for name, value in attributes.items() if name in _JOB_TEMPLATE_ATTRS]
+    if job_items:
+        out.append(TAG_JOB_ATTRIBUTES)
+        for name, value in job_items:
+            _encode_attribute(out, name, value)
     out.append(TAG_END_ATTRIBUTES)
     return bytes(out)
 

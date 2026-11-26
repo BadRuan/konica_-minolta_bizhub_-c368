@@ -44,6 +44,44 @@ def test_decode_status_and_multi_value():
     assert "should-not-appear" not in resp.attributes
 
 
+def _split_groups(data: bytes) -> list[tuple[int, list[str]]]:
+    """把报文按分隔 tag 拆成 [(组标记, [组内属性名...]), ...]，解析到 0x03 为止。"""
+    pos = 8
+    groups: list[tuple[int, list[str]]] = []
+    while data[pos] != 0x03:
+        marker = data[pos]
+        pos += 1
+        names: list[str] = []
+        while data[pos] >= 0x10:  # 值 tag 家族，直到下一个分隔/结束 tag
+            pos += 1  # 跳过 value-tag
+            name_len = int.from_bytes(data[pos:pos + 2], "big")
+            pos += 2
+            name = data[pos:pos + name_len]
+            pos += name_len
+            value_len = int.from_bytes(data[pos:pos + 2], "big")
+            pos += 2
+            pos += value_len
+            if name_len:
+                names.append(name.decode("utf-8"))
+        groups.append((marker, names))
+    return groups
+
+
+def test_encode_splits_operation_and_job_groups():
+    """严格校验的打印机要求 Job Template 属性（copies/media）在 0x02 组。"""
+    data = encode_operation(0x0002, 9, {
+        "attributes-charset": "utf-8",
+        "attributes-natural-language": "zh-cn",
+        "printer-uri": "ipp://192.168.10.86:631/printers/lp",
+        "copies": 2,
+        "media": "iso_a4_210x297mm",
+    })
+    groups = _split_groups(data)
+    assert [marker for marker, _ in groups] == [0x01, 0x02]
+    assert groups[0][1] == ["attributes-charset", "attributes-natural-language", "printer-uri"]
+    assert groups[1][1] == ["copies", "media"]
+
+
 def test_roundtrip_int_bool_list():
     data = encode_operation(0x0002, 5, {
         "copies": 2,
