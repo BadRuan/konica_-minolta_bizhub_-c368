@@ -243,18 +243,13 @@ async function loadStatus() {
       )}</strong> · 离线/不可达</p><p class="hint">错误：${escapeHtml(data.error || "-")}</p>`;
       return;
     }
-    // 有信息的原因合并进状态行（只看一处、但不丢信息）；无信息占位不与状态重复展示
+    // 状态与检查时间同一行：状态在左、检查时间靠右（kv-split 一左一右）
     const reasonText = (data.state_reasons || [])
       .filter((r) => !NO_INFO_REASONS.has(r))
       .map((r) => REASON_TEXT[r] || r)
       .join("、");
     const reasonSuffix = reasonText ? `（原因：${escapeHtml(reasonText)}）` : "";
-    body.innerHTML = `
-      <p><span class="dot online"></span><strong>${escapeHtml(data.name)}</strong>
-         · <span class="state">${escapeHtml(STATE_TEXT[data.state] || data.state)}${reasonSuffix}</span></p>
-      <ul class="kv">
-        <li class="kv-split"><span>状态检查时间：${escapeHtml(formatCheckedAt(data.checked_at))}</span></li>
-      </ul>`;
+    body.innerHTML = `<ul class="kv"><li class="kv-split"><span><span class="dot online"></span><strong>${escapeHtml(data.name)}</strong> · <span class="state">${escapeHtml(STATE_TEXT[data.state] || data.state)}${reasonSuffix}</span></span><span>状态检查时间：${escapeHtml(formatCheckedAt(data.checked_at))}</span></li></ul>`;
   } catch (err) {
     body.innerHTML = `<p class="msg error">状态查询失败：${escapeHtml(err.message)}</p>`;
   }

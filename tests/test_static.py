@@ -11,7 +11,7 @@ from app.main import app
 # 打印 + 状态合并为同一页面（同一 HTML 文档、同一标签页），历史独立
 VIEW_IDS = ("view-print", "view-preview", "view-status", "view-history")
 
-FOOTER_COPYRIGHT = "© 2026 阮福民基于DeepSeek Harness开发"
+FOOTER_COPYRIGHT = "版权所有 © 2026 阮福民 基于DeepSeek Harness 开发"
 
 
 def _index_html() -> str:
@@ -132,6 +132,23 @@ def test_status_reason_merged_into_state_line():
     assert '"none"' in js and '"other-report"' in js
     css = _style_css()
     assert ".kv-split" in css
+
+
+def test_status_checked_at_same_row_right():
+    """状态检查时间与状态同行、靠右（kv-split 一左一右）。"""
+    js = _app_js()
+    time_line = next(ln for ln in js.splitlines() if "状态检查时间：" in ln)
+    assert "kv-split" in time_line, "检查时间须在同一 kv-split 行内（与状态同行）"
+    assert "STATE_TEXT[data.state]" in time_line, "状态与检查时间必须出现在同一源行"
+
+
+def test_history_status_one_line_and_spacing():
+    """历史状态列不换行（一行显示）；表格与上方「刷新」按钮保持间距。"""
+    css = _style_css()
+    status_rule = css[css.index("#history-table td:last-child") :]
+    assert "white-space: nowrap" in status_rule.split("}")[0], "状态列须 nowrap 一行显示"
+    table_rule = css[css.index("#history-table {") :] if "#history-table {" in css else ""
+    assert "margin-top" in table_rule.split("}")[0], "表格须与上方按钮留出间距"
 
 
 def test_history_table_has_sequence_column():

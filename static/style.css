@@ -20,7 +20,7 @@ body {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  max-width: 960px;
+  max-width: 1100px;
   margin: 0 auto;
   padding: 0 16px;
 }
@@ -38,7 +38,7 @@ body {
 }
 .tab.active { background: #2563eb; border-color: #2563eb; color: #fff; }
 
-main { max-width: 960px; margin: 20px auto; padding: 0 16px; }
+main { max-width: 1100px; margin: 20px auto; padding: 0 16px; }
 
 /* 视图：默认隐藏，激活时显示（打印页含两个视图） */
 .view { display: none; }
@@ -105,12 +105,16 @@ button:disabled { opacity: 0.6; cursor: wait; }
 
 .kv { list-style: none; padding: 0; margin: 8px 0 0; font-size: 14px; }
 .kv li { padding: 4px 0; border-bottom: 1px dashed #eee; }
-/* 状态原因 / 状态检查时间：同一行一左一右 */
-.kv-split { display: flex; justify-content: space-between; gap: 12px; }
+/* 状态原因 / 状态检查时间：同一行一左一右（窄屏可换行） */
+.kv-split { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid #eef1f4; }
 th { background: #f3f4f6; color: #374151; font-weight: 600; border-bottom: 2px solid #e5e7eb; }
+/* 状态列不换行：一行显示 */
+#history-table td:last-child { white-space: nowrap; }
+/* 表格与上方「刷新」按钮留出间距 */
+#history-table { margin-top: 14px; }
 /* 序号列窄一些并居中 */
 #history-table th:first-child, #history-table td:first-child { width: 46px; text-align: center; }
 /* 多行数据隔行斑马纹 */
