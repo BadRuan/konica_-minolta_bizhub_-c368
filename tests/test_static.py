@@ -32,6 +32,15 @@ def _style_css() -> str:
     return r.text
 
 
+def test_static_assets_sent_no_cache():
+    """静态资源与首页必须带 no-cache：否则浏览器缓存旧 app.js 造成历史表格列错位。"""
+    client = TestClient(app)
+    for path in ("/", "/static/app.js", "/static/style.css"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert "no-cache" in r.headers.get("cache-control", ""), path
+
+
 def test_index_served_with_pdfjs_and_views():
     r = TestClient(app).get("/")
     assert r.status_code == 200

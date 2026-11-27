@@ -23,6 +23,15 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="LAN Print Service", lifespan=lifespan)
 
+
+@app.middleware("http")
+async def no_cache_for_frontend(request: Request, call_next):
+    """首页与静态资源禁用浏览器缓存：旧 app.js 会造成历史表格列错位。"""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
 # 前端静态资源（static/ 位于仓库根目录；vendor/pdfjs 由脚本或镜像构建下载）
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
