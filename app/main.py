@@ -1,4 +1,5 @@
 # app/main.py
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,15 +11,31 @@ from app.api.history import router as history_router
 from app.api.printer import router as printer_router
 from app.api.prints import router as prints_router
 from app.api.uploads import router as uploads_router
+from app.config import settings
 from app.models import BusinessError
 from app.repository.jobs import default_db_path, init_db
+from app.services.cleanup import CHECK_INTERVAL_SECONDS, cleanup_stale_uploads
+
+
+async def _periodic_cleanup() -> None:
+    """每 24 小时清理一次超期暂存文件。"""
+    while True:
+        await asyncio.sleep(CHECK_INTERVAL_SECONDS)
+        cleanup_stale_uploads(settings.data_dir / "uploads")
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """启动时建历史库表（幂等）。"""
+    """启动时建历史库表并清理超期暂存（均幂等），后台每 24 小时再清理。"""
     init_db(default_db_path())
+    cleanup_stale_uploads(settings.data_dir / "uploads")
+    task = asyncio.create_task(_periodic_cleanup())
     yield
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
 
 
 app = FastAPI(title="LAN Print Service", lifespan=lifespan)
