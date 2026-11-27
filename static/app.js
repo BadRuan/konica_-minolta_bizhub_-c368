@@ -217,6 +217,10 @@ const REASON_TEXT = {
   "media-jam": "卡纸",
   none: "无",
 };
+// 历史「状态」列中文化（submitted/failed 是后端仅有的两种取值，未知值原样兜底）
+const STATUS_TEXT = { submitted: "已提交", failed: "失败" };
+// 无信息占位原因：常态下打印机也会上报，与状态本身重复，合并展示时过滤
+const NO_INFO_REASONS = new Set(["none", "other-report"]);
 
 // checked_at（ISO 8601）→ 本地 "YYYY-MM-DD HH:MM:SS"；无法解析时原样展示
 function formatCheckedAt(iso) {
@@ -239,13 +243,17 @@ async function loadStatus() {
       )}</strong> · 离线/不可达</p><p class="hint">错误：${escapeHtml(data.error || "-")}</p>`;
       return;
     }
-    const reasons =
-      (data.state_reasons || []).map((r) => REASON_TEXT[r] || r).join("、") || "无";
+    // 有信息的原因合并进状态行（只看一处、但不丢信息）；无信息占位不与状态重复展示
+    const reasonText = (data.state_reasons || [])
+      .filter((r) => !NO_INFO_REASONS.has(r))
+      .map((r) => REASON_TEXT[r] || r)
+      .join("、");
+    const reasonSuffix = reasonText ? `（原因：${escapeHtml(reasonText)}）` : "";
     body.innerHTML = `
       <p><span class="dot online"></span><strong>${escapeHtml(data.name)}</strong>
-         · ${escapeHtml(STATE_TEXT[data.state] || data.state)}</p>
+         · <span class="state">${escapeHtml(STATE_TEXT[data.state] || data.state)}${reasonSuffix}</span></p>
       <ul class="kv">
-        <li class="kv-split"><span>状态原因：${escapeHtml(reasons)}</span><span>状态检查时间：${escapeHtml(formatCheckedAt(data.checked_at))}</span></li>
+        <li class="kv-split"><span>状态检查时间：${escapeHtml(formatCheckedAt(data.checked_at))}</span></li>
       </ul>`;
   } catch (err) {
     body.innerHTML = `<p class="msg error">状态查询失败：${escapeHtml(err.message)}</p>`;
@@ -261,7 +269,7 @@ async function loadHistory() {
     const resp = await fetch("/api/history?limit=50");
     const data = await resp.json();
     if (!data.items.length) {
-      rows.innerHTML = '<tr><td colspan="10" class="empty-cell">暂无记录</td></tr>';
+      rows.innerHTML = '<tr><td colspan="9" class="empty-cell">暂无记录</td></tr>';
       return;
     }
     rows.innerHTML = data.items
@@ -270,20 +278,19 @@ async function loadHistory() {
           <td>${index + 1}</td>
           <td title="${escapeHtml(item.error || "")}">${escapeHtml(item.filename)}</td>
           <td>${escapeHtml(item.client_ip)}</td>
-          <td>${escapeHtml(item.printer)}</td>
           <td>${item.copies}</td>
           <td>${escapeHtml(item.duplex)}</td>
           <td>${escapeHtml(item.paper_size)}</td>
           <td>${escapeHtml(item.page_range || "全部")}</td>
           <td>${escapeHtml(formatCheckedAt(item.submitted_at))}</td>
-          <td><span class="status ${item.status}">${escapeHtml(item.status)}</span>${
+          <td><span class="status ${item.status}">${escapeHtml(STATUS_TEXT[item.status] || item.status)}</span>${
             item.error ? ` <span title="${escapeHtml(item.error)}">⚠</span>` : ""
           }</td>
         </tr>`
       )
       .join("");
   } catch (err) {
-    rows.innerHTML = `<tr><td colspan="10" class="msg error">${escapeHtml(err.message)}</td></tr>`;
+    rows.innerHTML = `<tr><td colspan="9" class="msg error">${escapeHtml(err.message)}</td></tr>`;
   }
 }
 $("history-refresh").addEventListener("click", loadHistory);

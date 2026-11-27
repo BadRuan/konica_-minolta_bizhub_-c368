@@ -110,28 +110,47 @@ def test_status_no_sides_rendering():
         assert "支持单双面" not in source
 
 
-def test_status_reason_and_checked_at_same_row():
-    """状态原因与状态检查时间同一行：flex space-between 一左一右，不再是两行。"""
+def test_status_reason_merged_into_state_line():
+    """状态原因不再单独成行：有信息的原因合并进状态行，无信息占位（none/other-report）过滤，检查时间仍渲染。"""
     js = _app_js()
-    lines = [ln for ln in js.splitlines() if "状态原因" in ln]
-    assert lines, "app.js 应渲染状态原因"
-    line = lines[0]
-    assert "状态检查时间" in line, "状态原因与状态检查时间必须渲染在同一行"
-    assert "kv-split" in line, "同行容器应带 kv-split class"
+    assert "状态原因：" not in js, "不应再有独立的「状态原因」渲染"
+    assert "（原因：" in js, "有信息的原因应合并进状态行（防止信息遗漏）"
+    state_line = next(ln for ln in js.splitlines() if "STATE_TEXT[data.state]" in ln)
+    assert "reasonSuffix" in state_line, "合并结果必须出现在状态行模板中"
+    time_line = next(ln for ln in js.splitlines() if "状态检查时间：" in ln)
+    assert "状态原因" not in time_line, "检查时间行不应再带状态原因"
+    # 无信息占位被过滤：常态 other-report 不与「空闲（就绪）」重复展示
+    assert '"none"' in js and '"other-report"' in js
     css = _style_css()
     assert ".kv-split" in css
-    assert "space-between" in css
 
 
 def test_history_table_has_sequence_column():
-    """历史表头最左为「序号」列；占位列数同步为 10；序号按行序生成（最新 = 1）。"""
+    """历史表头最左为「序号」列；占位列数同步为 9（打印机列已删）；序号按行序生成（最新 = 1）。"""
     html = _index_html()
     assert "<th>序号</th>" in html
     assert html.index("<th>序号</th>") < html.index("<th>文件名</th>")
-    assert 'colspan="10"' in html
+    assert 'colspan="9"' in html
     js = _app_js()
     assert "${index + 1}" in js, "序号按行序生成，最新一条为 1"
-    assert js.count('colspan="10"') >= 2, "空状态与错误行都应跨 10 列"
+    assert js.count('colspan="9"') >= 2, "空状态与错误行都应跨 9 列"
+
+
+def test_history_status_chinese():
+    """历史「状态」列内容中文化：submitted→已提交、failed→失败，未知值原样兜底。"""
+    js = _app_js()
+    assert "STATUS_TEXT" in js
+    for token in ("已提交", "失败"):
+        assert token in js
+    assert "STATUS_TEXT[item.status]" in js, "状态列应经映射渲染"
+
+
+def test_history_no_printer_column():
+    """历史删除「打印机」列（仅一台打印机）：表头、行单元格与占位列数同步。"""
+    html = _index_html()
+    js = _app_js()
+    assert "<th>打印机</th>" not in html, "表头不应再有打印机列"
+    assert "item.printer" not in js, "行模板不应再渲染打印机单元格"
 
 
 def test_history_empty_state_centered():
