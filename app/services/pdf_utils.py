@@ -1,11 +1,15 @@
-"""页面范围解析、PDF 抽页与缩放工具。"""
+"""页面范围解析、PDF 抽页与页面尺寸归一工具。"""
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import RectangleObject
+
+_MEDIA_MM_RE = re.compile(r"(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)mm")
 
 
 class PageRangeError(ValueError):
@@ -93,18 +97,58 @@ def extract_pages(pdf_in: Path, pages: list[int], pdf_out: Path) -> Path:
     return pdf_out
 
 
-def scale_pdf(pdf_in: Path, scale_percent: int, pdf_out: Path) -> Path:
-    """按百分比缩放 PDF：页面内容与页面尺寸同比例变化，写入 ``pdf_out`` 并返回路径。
+def _media_points(media: str) -> tuple[float, float]:
+    """把 media 名（如 ``iso_a4_210x297mm``）解析为 (宽 pt, 高 pt)。"""
+    match = _MEDIA_MM_RE.search(media)
+    if not match:
+        raise ValueError(f"无法解析 media 尺寸：{media!r}")
+    return (
+        round(float(match.group(1)) / 25.4 * 72, 2),
+        round(float(match.group(2)) / 25.4 * 72, 2),
+    )
 
-    使用 pypdf 的 ``PageObject.scale_by``（内容做 CTM 变换、各页面框同步缩放）。
-    ``scale_percent == 100`` 时调用方应跳过本函数，避免无谓重写。
+
+def fit_to_media(pdf_in: Path, media: str, scale_percent: int, pdf_out: Path) -> Path:
+    """把 PDF 页面归一到 ``media`` 尺寸并应用缩放比例，写入 ``pdf_out`` 并返回路径。
+
+    真机（bizhub C368）对页面尺寸与所选 media 不匹配的作业直接置 stopped，
+    因此提交前必须归一：页面过大按 contain 等比缩小、内容整体居中，
+    MediaBox 设为 media 精确尺寸；页面已匹配且无需缩放时返回原文件不重写。
+    ``scale_percent`` 只缩放内容不改变 media 框（超过 100% 时溢出部分对称裁切）。
+
+    Raises:
+        ValueError: media 名无法解析出毫米尺寸（如 ``letter``）。
+
+    shortcut: 不处理 /Rotate 与 CropBox（LibreOffice 转换产物两者均无）。
     """
-    factor = scale_percent / 100.0
+    target_w, target_h = _media_points(media)
     reader = PdfReader(str(pdf_in))
-    writer = PdfWriter()
+    needs_fit = False
     for page in reader.pages:
-        page.scale_by(factor)
-        writer.add_page(page)
+        box = page.mediabox
+        if (
+            scale_percent != 100
+            or abs(float(box.left)) > 0.05
+            or abs(float(box.bottom)) > 0.05
+            or abs(float(box.width) - target_w) > 0.05
+            or abs(float(box.height) - target_h) > 0.05
+        ):
+            needs_fit = True
+            break
+    if not needs_fit:
+        return pdf_in
+
+    # clone_from 整体克隆后再变换（pypdf 要求页挂到 writer 上才能 add_transformation）
+    writer = PdfWriter(clone_from=str(pdf_in))
+    for page in writer.pages:
+        box = page.mediabox
+        x0, y0 = float(box.left), float(box.bottom)
+        w, h = float(box.width), float(box.height)
+        s = min(target_w / w, target_h / h, 1.0) * scale_percent / 100.0
+        tx = (target_w - w * s) / 2 - x0 * s
+        ty = (target_h - h * s) / 2 - y0 * s
+        page.add_transformation((s, 0, 0, s, tx, ty))
+        page.mediabox = RectangleObject([0, 0, target_w, target_h])
     with pdf_out.open("wb") as fh:
         writer.write(fh)
     return pdf_out

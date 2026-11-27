@@ -130,8 +130,8 @@ def _capture_print(monkeypatch) -> list:
 
 
 @pytest.mark.parametrize("extra", [{}, {"scale_percent": 100}])
-def test_scale_percent_100_submits_original(tmp_path, monkeypatch, extra):
-    """缺省 scale_percent=100（及显式 100）：提交原文件字节，不产生缩放文件。"""
+def test_scale_percent_100_normalizes_to_media(tmp_path, monkeypatch, extra):
+    """缺省/显式 100%：页面尺寸仍归一到所选纸张（200×200 → A4），无 *_scaled* 文件。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     client = TestClient(app)
     up = _upload(client, tmp_path)
@@ -140,9 +140,35 @@ def test_scale_percent_100_submits_original(tmp_path, monkeypatch, extra):
     r = client.post("/api/prints", json={"upload_id": up["upload_id"], **extra})
     assert r.status_code == 200
 
+    box = PdfReader(BytesIO(captured[0])).pages[0].mediabox
+    assert float(box.width) == 595.28
+    assert float(box.height) == 841.89
+    assert list((tmp_path / "uploads").glob("*_scaled*.pdf")) == []
+
+
+def test_a4_page_submitted_unchanged(tmp_path, monkeypatch):
+    """页面已是 A4 且 100%：no-op，提交原文件字节、不产生归一化文件。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    # 直接构造 A4 尺寸的上传文件
+    pdf = tmp_path / "a4.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=595.28, height=841.89)
+    with pdf.open("wb") as fh:
+        writer.write(fh)
+    r = client.post(
+        "/api/uploads",
+        files={"file": ("a4.pdf", pdf.read_bytes(), "application/pdf")},
+    )
+    up = r.json()
+    captured = _capture_print(monkeypatch)
+
+    r = client.post("/api/prints", json={"upload_id": up["upload_id"]})
+    assert r.status_code == 200
+
     original = (tmp_path / "uploads" / f"{up['upload_id']}.pdf").read_bytes()
     assert captured == [original]
-    assert list((tmp_path / "uploads").glob("*_scaled*.pdf")) == []
+    assert list((tmp_path / "uploads").glob("*_fit.pdf")) == []
 
 
 def test_scale_percent_out_of_range_400_no_history(tmp_path, monkeypatch):
@@ -186,7 +212,7 @@ def test_copies_over_999_400_no_history(tmp_path, monkeypatch):
 
 
 def test_scale_percent_scales_submission(tmp_path, monkeypatch):
-    """scale_percent=50：提交缩放后的 PDF（页面尺寸减半），生成缩放文件且不覆盖原文件。"""
+    """scale_percent=50：提交归一化+缩放后的 PDF（内容 0.5 倍、框为 A4），原文件不动。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     client = TestClient(app)
     up = _upload(client, tmp_path)       # 1 页 200x200 空白页
@@ -199,14 +225,15 @@ def test_scale_percent_scales_submission(tmp_path, monkeypatch):
     assert r.status_code == 200
     assert len(captured) == 1
 
-    # 提交的字节是缩放后的 PDF：宽高各减半
-    box = PdfReader(BytesIO(captured[0])).pages[0].mediabox
-    assert float(box.width) == 100.0
-    assert float(box.height) == 100.0
+    # 提交的字节：框归一到 A4（不外泄缩放），内容按 0.5 缩放
+    reader = PdfReader(BytesIO(captured[0]))
+    box = reader.pages[0].mediabox
+    assert float(box.width) == 595.28
+    assert float(box.height) == 841.89
 
     uploads = tmp_path / "uploads"
-    scaled = uploads / f"{up['upload_id']}_scaled50.pdf"
-    assert scaled.is_file()             # 缩放文件命名可区分
+    fit = uploads / f"{up['upload_id']}_fit.pdf"
+    assert fit.is_file()                 # 归一化文件命名可区分
     # 原文件不被覆盖：仍为 200x200
     original_box = PdfReader(str(uploads / f"{up['upload_id']}.pdf")).pages[0].mediabox
     assert float(original_box.width) == 200.0

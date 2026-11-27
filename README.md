@@ -8,6 +8,7 @@
 - 服务端转换：PDF 直通；doc/xls 等经 LibreOffice 转 PDF（带 CJK 字体）
 - 本地 pdf.js 预览：按页面范围过滤渲染，打印前可核对
 - 打印设置：份数（默认 1）、单双面（单面 / 双面-长边 / 双面-短边）、纸张（A4 / A3）、页面范围（空 = 全部）、缩放（scale_percent，10–400%，默认 100，服务端 pypdf 缩放后提交）
+- 页面尺寸归一：提交前自动把 PDF 页面归一到所选纸张的精确尺寸（页面尺寸与纸张不匹配时 bizhub C368 会把作业置为 stopped），内容等比适配并居中
 - IPP Print-Job 提交：Job Template 属性（份数/双面/纸张）按 RFC 8011 编入 0x02 属性组
 - LPR 兜底：IPP 被拒/不可达时自动改走 LPR，结果记入历史
 - 打印机状态：只读 Get-Printer-Attributes，在线/离线、状态与支持介质

@@ -16,9 +16,9 @@ from app.services.ipp_client import IppClient, IppError
 from app.services.pdf_utils import (
     PageRangeError,
     extract_pages,
+    fit_to_media,
     page_count,
     parse_page_range,
-    scale_pdf,
 )
 
 logger = logging.getLogger(__name__)
@@ -77,14 +77,14 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
     if pages is not None:
         doc_path = pdf_path.with_name(f"{payload.upload_id}.range.pdf")
         extract_pages(pdf_path, pages, doc_path)
-    if payload.scale_percent != 100:
-        # 缩放后的临时文件与上传同目录、命名可区分，不覆盖原文件；
-        # IPP 与 LPR 两条路径共用其字节
-        doc_path = scale_pdf(
-            doc_path,
-            payload.scale_percent,
-            pdf_path.with_name(f"{payload.upload_id}_scaled{payload.scale_percent}.pdf"),
-        )
+    # 页面尺寸必须归一到所选 media：真机对页面尺寸≠media 的作业置 stopped；
+    # 100% 且页面已匹配时 fit_to_media 返回原文件不重写
+    doc_path = fit_to_media(
+        doc_path,
+        media,
+        payload.scale_percent,
+        pdf_path.with_name(f"{payload.upload_id}_fit.pdf"),
+    )
     pdf_bytes = doc_path.read_bytes()
 
     status, ipp_job_id, detail = "submitted", None, None

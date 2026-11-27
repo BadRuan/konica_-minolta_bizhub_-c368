@@ -8,9 +8,9 @@ from pypdf import PdfReader, PdfWriter
 from app.services.pdf_utils import (
     PageRangeError,
     extract_pages,
+    fit_to_media,
     page_count,
     parse_page_range,
-    scale_pdf,
 )
 
 
@@ -107,20 +107,81 @@ def test_parse_reversed_still_reports_reversed():
         parse_page_range("5-2", 10)
 
 
-def test_scale_pdf_scales_page_dimensions(tmp_path: Path):
-    """scale_pdf 按百分比缩放：页面宽高同比例变化（50% 减半、200% 加倍）。"""
-    pdf_in = tmp_path / "src.pdf"
+def _make_page_pdf(path: Path, width: float, height: float) -> Path:
+    """生成单页 PDF，页面内注入一条路径内容（用于断言内容流被变换）。"""
+    from pypdf.generic import DecodedStreamObject
+
     writer = PdfWriter()
-    writer.add_blank_page(width=200, height=100)
-    with pdf_in.open("wb") as fh:
+    page = writer.add_blank_page(width=width, height=height)
+    stream = DecodedStreamObject()
+    stream.set_data(b"0 0 m 100 0 l 100 100 l S")
+    page.replace_contents(stream)
+    with path.open("wb") as fh:
         writer.write(fh)
+    return path
 
-    out50 = scale_pdf(pdf_in, 50, tmp_path / "out50.pdf")
-    box50 = PdfReader(str(out50)).pages[0].mediabox
-    assert float(box50.width) == 100.0
-    assert float(box50.height) == 50.0
 
-    out200 = scale_pdf(pdf_in, 200, tmp_path / "out200.pdf")
-    box200 = PdfReader(str(out200)).pages[0].mediabox
-    assert float(box200.width) == 400.0
-    assert float(box200.height) == 200.0
+def _cm_scale(path: Path) -> float:
+    """读出页面内容流里 cm 变换的缩放因子（无 cm 时报错）。"""
+    import re
+
+    data = PdfReader(str(path)).pages[0].get_contents().get_data()
+    m = re.search(rb"([-\d.]+) [-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ cm", data)
+    assert m is not None, "内容流缺少 cm 变换矩阵"
+    return float(m.group(1))
+
+
+def test_fit_to_media_snaps_page_to_media(tmp_path: Path):
+    """页面尺寸 ≠ media → 归一到 media 精确尺寸（真机对不匹配作业置 stopped）。"""
+    pdf_in = _make_page_pdf(tmp_path / "src.pdf", 200, 100)
+
+    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf")
+
+    box = PdfReader(str(out)).pages[0].mediabox
+    assert float(box.width) == 595.28
+    assert float(box.height) == 841.89
+    # 原文件不被覆盖
+    orig = PdfReader(str(pdf_in)).pages[0].mediabox
+    assert float(orig.width) == 200.0
+    assert float(orig.height) == 100.0
+
+
+def test_fit_to_media_noop_when_page_matches_media(tmp_path: Path):
+    """页面已是精确 media 尺寸且无缩放 → 返回原文件，不产生新文件。"""
+    pdf_in = _make_page_pdf(tmp_path / "src.pdf", 595.28, 841.89)
+
+    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf")
+
+    assert out == pdf_in
+    assert not (tmp_path / "fit.pdf").exists()
+
+
+def test_fit_to_media_shrinks_oversize_page(tmp_path: Path):
+    """A3 页面提交 A4 → 内容等比缩小（contain）适配，框为 A4。"""
+    pdf_in = _make_page_pdf(tmp_path / "src.pdf", 841.89, 1190.55)
+
+    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf")
+
+    box = PdfReader(str(out)).pages[0].mediabox
+    assert float(box.width) == 595.28
+    assert float(box.height) == 841.89
+    assert _cm_scale(out) == pytest.approx(0.707, abs=0.001)
+
+
+def test_fit_to_media_applies_scale_percent_without_leaking_box(tmp_path: Path):
+    """缩放 150%：内容放大 1.5 倍，页面框仍是 media 精确尺寸（不外泄）。"""
+    pdf_in = _make_page_pdf(tmp_path / "src.pdf", 595.28, 841.89)
+
+    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 150, tmp_path / "fit.pdf")
+
+    box = PdfReader(str(out)).pages[0].mediabox
+    assert float(box.width) == 595.28
+    assert float(box.height) == 841.89
+    assert _cm_scale(out) == pytest.approx(1.5, abs=0.001)
+
+
+def test_fit_to_media_rejects_unknown_media(tmp_path: Path):
+    """无法解析的 media 名 → ValueError 中文报错。"""
+    pdf_in = _make_page_pdf(tmp_path / "src.pdf", 200, 100)
+    with pytest.raises(ValueError, match="无法解析"):
+        fit_to_media(pdf_in, "letter", 100, tmp_path / "fit.pdf")
