@@ -41,11 +41,16 @@ TAG_NATURAL_LANGUAGE = 0x48
 TAG_MIME_MEDIA_TYPE = 0x49
 TAG_MEMBER_ATTR_NAME = 0x4A
 
-# 字符串类属性按属性名映射 value-tag，其余字符串默认按 keyword 编码
+# 字符串类属性按属性名映射 value-tag，其余字符串默认按 keyword 编码。
+# job-name/document-format 必须用 RFC 8011 的 name/mime-media-type：
+# 编成 keyword(0x44) 会被 bizhub C368 以厂商私有状态码 0x0029 拒收（实测）。
 _STRING_TAGS = {
     "attributes-charset": TAG_CHARSET,
     "attributes-natural-language": TAG_NATURAL_LANGUAGE,
     "printer-uri": TAG_URI,
+    "job-name": TAG_NAME,
+    "document-format": TAG_MIME_MEDIA_TYPE,
+    "requesting-user-name": TAG_NAME,
 }
 
 

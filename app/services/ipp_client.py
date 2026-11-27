@@ -90,8 +90,10 @@ class IppClient:
         self, pdf_bytes: bytes, job_name: str, *, copies: int, sides: str, media: str
     ) -> int:
         """Print-Job：提交 PDF 打印作业，返回 job-id。"""
-        # job-template 属性（job-name/copies/sides/media）已按 RFC 8011 编入独立的
-        # job-attributes 属性组（tag 0x02），与 operation 组（0x01）分离编码。
+        # job-name 按 RFC 8011 属 operation 组；copies/sides/media 属 Job Template，
+        # 由 encode_operation 编入独立的 0x02 job-attributes 组。
+        # value-tag 必须精确（job-name=name 0x42、document-format=mime 0x49），
+        # 编成 keyword(0x44) 会被 bizhub C368 拒收 0x0029。
         resp = self._request(
             OP_PRINT_JOB,
             {

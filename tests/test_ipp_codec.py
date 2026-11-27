@@ -93,3 +93,43 @@ def test_roundtrip_int_bool_list():
     assert resp.attributes["copies"][0][1] == 2
     assert resp.attributes["ipp-attribute-fidelity"][0][1] is True
     assert [v for _, v in resp.attributes["media"]] == ["iso_a4_210x297mm", "na_letter_8.5x11in"]
+
+
+def _first_value_tags(data: bytes) -> dict[str, int]:
+    """遍历报文属性区，返回属性名 → 首值的 value-tag。"""
+    tags: dict[str, int] = {}
+    pos = 8
+    while pos < len(data):
+        tag = data[pos]
+        pos += 1
+        if tag == 0x03:
+            break
+        if tag < 0x10:
+            continue
+        name_len = int.from_bytes(data[pos:pos + 2], "big")
+        pos += 2
+        name = data[pos:pos + name_len]
+        pos += name_len
+        value_len = int.from_bytes(data[pos:pos + 2], "big")
+        pos += 2
+        pos += value_len
+        if name_len:
+            tags.setdefault(name.decode("utf-8"), tag)
+    return tags
+
+
+def test_string_value_tags_follow_rfc8011():
+    """bizhub C368 严格校验 value-tag：job-name 须 name(0x42)、document-format 须
+    mime-media-type(0x49)；误编 keyword(0x44) 会被真机拒绝（厂商私有状态码 0x0029）。"""
+    data = encode_operation(0x0002, 7, {
+        "attributes-charset": "utf-8",
+        "attributes-natural-language": "zh-cn",
+        "printer-uri": "ipp://192.168.10.86/ipp",
+        "job-name": "测试作业",
+        "document-format": "application/pdf",
+    })
+    tags = _first_value_tags(data)
+    assert tags["job-name"] == 0x42
+    assert tags["document-format"] == 0x49
+    assert tags["printer-uri"] == 0x45
+    assert tags["attributes-charset"] == 0x47
