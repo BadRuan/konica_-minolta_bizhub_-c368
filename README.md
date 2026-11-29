@@ -1,4 +1,4 @@
-# 局域网打印服务（KONICA MINOLTA bizhub C368）
+# 鸠江区水务局-局域网打印服务（KONICA MINOLTA bizhub C368）
 
 局域网内的一键网页打印服务：浏览器上传 PDF / Office 文档，服务端转成 PDF、按页码范围抽页，通过 IPP（RFC 8011 Print-Job）提交到 bizhub C368；IPP 失败自动降级 LPR（RFC 1179）。前后端分离：Vue SPA 前端容器（nginx，同时反代 API）+ FastAPI API 后端容器，`podman-compose` 一键部署。
 
@@ -14,6 +14,7 @@
 - 打印机状态：只读 Get-Printer-Attributes，在线/离线、状态与支持介质
 - 打印历史：SQLite 持久化（文件名、来源 IP、打印机、份数、单双面、纸张、页码范围、时间、状态）
 - 暂存文件自动清理：上传暂存超过 30 天自动删除（启动时执行一次，之后每 24 小时一次）
+- 更新日志：站内「更新日志」页按版本记录功能变化（数据在前端 `print_server_vue/src/data/changelog.ts` 维护）
 
 ## 架构
 
