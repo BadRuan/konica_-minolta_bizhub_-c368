@@ -18,10 +18,10 @@
 ## 架构
 
 ```text
-浏览器（LAN）── :8088 ──► nginx（frontend 容器，Vue SPA + 反向代理）
+浏览器（LAN）── :8088 ──► nginx（frontend 容器，Vue SPA + 反向代理；pasta 网络，保留客户端来源 IP）
                             ├─ SPA（try_files）──────────► print_server_vue 构建产物
-                            ├─ /api/* ──────────────────► backend:8088（FastAPI，本仓库，仅 API）
-                            └─ /docs /redoc /openapi.json ► backend:8088
+                            ├─ /api/* ──────────────────► host.containers.internal:8089（宿主机回连 backend:8088）
+                            └─ /docs /redoc /openapi.json ► host.containers.internal:8089
 
 backend 内部处理：
    POST /api/uploads ────────► 转换服务（PDF 直通 / LibreOffice）+ 页数解析
