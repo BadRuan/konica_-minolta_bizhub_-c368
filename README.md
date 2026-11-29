@@ -32,15 +32,16 @@ backend 内部处理：
    GET  /api/history ────────► SQLite（/data/print_server.db）
 ```
 
-本仓库只包含 API 后端；前端（Vue 3 + Vite）在 `print_server_vue` 仓库。架构与 API 契约见设计文档 [docs/superpowers/specs/2026-11-29-前后端分离设计.md](../docs/superpowers/specs/2026-11-29-前后端分离设计.md)。
+本仓库只包含 API 后端与部署编排（`docker-compose.yml`、`docs/`）；前端（Vue 3 + Vite）在 `print_server_vue` 仓库。架构与 API 契约见设计文档 [docs/superpowers/specs/2026-11-29-前后端分离设计.md](docs/superpowers/specs/2026-11-29-前后端分离设计.md)。
 
 ## 部署（podman-compose）
 
-前后端双容器由工作区根的 `docker-compose.yml` 编排（`backend` = 本仓库镜像，`frontend` = `print_server_vue` 镜像，nginx 对外 8088 并反代 API）：
+前后端双容器由本仓库的 `docker-compose.yml` 编排（`backend` = 本仓库镜像，`frontend` = `print_server_vue` 镜像，nginx 对外 8088 并反代 API），使用时软链接到工作区根执行：
 
 ```bash
 # 1. 起两个容器（backend 构建含 LibreOffice、CJK 字体；frontend 为 nginx SPA + 反代）
-cd <工作区根>   # 即含 docker-compose.yml 的目录
+cd <工作区根>   # 即 print_server_vue 所在目录
+ln -s KONICA_MINOLTA_bizhub_C368/docker-compose.yml docker-compose.yml   # 首次使用
 mkdir -p /home/ruanfumin/docker/print_server   # 卷：SQLite + 上传暂存
 podman-compose up -d
 

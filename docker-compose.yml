@@ -1,0 +1,33 @@
+# 局域网打印服务：前后端分离编排
+# backend = 纯 API（FastAPI + LibreOffice 转换 + CUPS/LPR 打印）
+# frontend = nginx 托管 Vue SPA 并反代后端（proxy_pass http://host.containers.internal:8089）
+#
+# 网络说明（rootless podman）：
+# - frontend 必须用 pasta 网络模式发布端口：bridge+rootlessport 会把客户端来源 IP
+#   改写成容器 IP，导致历史记录 client_ip 失真；pasta 保留真实来源 IP。
+# - backend 因此需要发布 8089 供 frontend 经宿主机回连（pasta 容器内
+#   host.containers.internal 只可达宿主机 0.0.0.0 绑定的端口），API 请统一走 8088 入口。
+# 钉住项目名：无论从哪个目录经软链接调用，都接管 print_server_* 容器
+name: print_server
+services:
+  backend:
+    build: ./KONICA_MINOLTA_bizhub_C368
+    ports:
+      - "8089:8088"
+    volumes:
+      # 与旧容器 lan-print-server 挂载一致：print_server.db + uploads/ 在 /data
+      - ${PRINT_SERVER_DATA:-/home/ruanfumin/docker/print_server}:/data
+    environment:
+      # 与旧容器环境变量保持一致（原 Dockerfile ENV；当前无消费方，保留兼容）
+      GH_PROXY: https://ghproxy.net
+    restart: unless-stopped
+
+  frontend:
+    build: ./print_server_vue
+    # pasta 网络模式发布端口，保留客户端真实来源 IP（历史记录 client_ip 依赖）
+    network_mode: pasta
+    ports:
+      - "8088:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
