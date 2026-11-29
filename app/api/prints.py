@@ -10,7 +10,7 @@ from app.api.history import get_client_ip
 from app.api.uploads import stored_filename, upload_pdf_path
 from app.config import settings
 from app.models import BusinessError, JobCreate, PrintRequest
-from app.repository.jobs import default_db_path, insert_job
+from app.repository.jobs import default_db_path, insert_job, update_job_for_print
 from app.services import lpr_client
 from app.services.ipp_client import IppClient, IppError
 from app.services.pdf_utils import (
@@ -105,7 +105,7 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
             detail = f"IPP：{ipp_exc}；LPR：{lpr_exc}"
             logger.error("IPP 与 LPR 均失败：%s", detail)
 
-    insert_job(default_db_path(), JobCreate(
+    job = JobCreate(
         filename=filename,
         client_ip=get_client_ip(request),
         printer=settings.printer_name,
@@ -117,5 +117,9 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
         status=status,
         ipp_job_id=ipp_job_id,
         error=detail if status == "failed" else None,
-    ))
+        upload_id=payload.upload_id,
+    )
+    # 以上传文件为单位：刷新该 upload_id 的记录；找不到（存量库）则回退老行为新增一行
+    if not update_job_for_print(default_db_path(), payload.upload_id, job):
+        insert_job(default_db_path(), job)
     return {"status": status, "job_id": ipp_job_id, "detail": detail}

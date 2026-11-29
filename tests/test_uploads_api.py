@@ -82,3 +82,21 @@ def test_preview_404_unknown_id(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     r = client.get(f"/api/uploads/{'0' * 32}/pdf")
     assert r.status_code == 404
+
+
+def test_uploads_pending_record(tmp_path, monkeypatch):
+    """上传成功即写历史：status=pending（未打印），upload_id 对上。"""
+    client = _client(tmp_path, monkeypatch)
+    pdf = _make_pdf(tmp_path / "src.pdf", pages=1)
+    r = client.post(
+        "/api/uploads",
+        files={"file": ("报告.pdf", pdf.read_bytes(), "application/pdf")},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    items = client.get("/api/history").json()["items"]
+    assert len(items) == 1
+    item = items[0]
+    assert item["filename"] == "报告.pdf"
+    assert item["status"] == "pending"
+    assert item["upload_id"] == body["upload_id"]

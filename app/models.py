@@ -21,6 +21,7 @@ class JobCreate(BaseModel):
     status: str
     ipp_job_id: int | None = None
     error: str | None = None
+    upload_id: str | None = None
 
 
 class JobOut(JobCreate):

@@ -87,7 +87,8 @@ def test_print_invalid_page_range_400_no_history(tmp_path, monkeypatch):
     assert "detail" in r.json()
     assert called == []          # 非法范围绝不能触发打印
     items = client.get("/api/history").json()["items"]
-    assert items == []           # 且不写历史
+    # 不写打印记录；历史仅剩上传时的「未打印」条目
+    assert [i["status"] for i in items] == ["pending"]
 
 
 def test_ipp_failure_falls_back_to_lpr(tmp_path, monkeypatch):
@@ -188,7 +189,7 @@ def test_scale_percent_out_of_range_400_no_history(tmp_path, monkeypatch):
         assert "缩放" in detail          # 中文错误
         assert str(bad) in detail        # 点名越界值
     assert captured == []                # 绝不触发打印
-    assert client.get("/api/history").json()["items"] == []
+    assert [i["status"] for i in client.get("/api/history").json()["items"]] == ["pending"]
 
 
 def test_copies_over_999_400_no_history(tmp_path, monkeypatch):
@@ -208,7 +209,7 @@ def test_copies_over_999_400_no_history(tmp_path, monkeypatch):
         assert "份数" in detail            # 中文错误
         assert str(bad) in detail          # 点名越界值
     assert captured == []                  # 绝不触发打印
-    assert client.get("/api/history").json()["items"] == []
+    assert [i["status"] for i in client.get("/api/history").json()["items"]] == ["pending"]
 
 
 def test_scale_percent_scales_submission(tmp_path, monkeypatch):
@@ -238,3 +239,53 @@ def test_scale_percent_scales_submission(tmp_path, monkeypatch):
     original_box = PdfReader(str(uploads / f"{up['upload_id']}.pdf")).pages[0].mediabox
     assert float(original_box.width) == 200.0
     assert float(original_box.height) == 200.0
+
+
+def test_prints_update_same_row(tmp_path, monkeypatch):
+    """同一 upload_id 二次打印只刷新同一条记录：不新增行，参数取最新。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path)
+    monkeypatch.setattr(IppClient, "print_job", lambda self, *a, **k: 42)
+
+    r1 = client.post("/api/prints", json={
+        "upload_id": up["upload_id"], "filename": "第一次.pdf", "copies": 1,
+    })
+    assert r1.status_code == 200
+    r2 = client.post("/api/prints", json={
+        "upload_id": up["upload_id"], "filename": "第二次.pdf",
+        "copies": 3, "sides": "two-sided-long-edge",
+    })
+    assert r2.status_code == 200
+
+    items = client.get("/api/history").json()["items"]
+    assert len(items) == 1                  # 不新增行
+    item = items[0]
+    assert item["filename"] == "第二次.pdf"  # 最新参数为准
+    assert item["copies"] == 3
+    assert item["duplex"] == "双面-长边"
+    assert item["status"] == "submitted"
+    assert item["upload_id"] == up["upload_id"]
+
+
+def test_prints_insert_compat(tmp_path, monkeypatch):
+    """jobs 里找不到该 upload_id 记录（存量库）→ 回退老行为插入新行。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path)
+    # 模拟存量库：上传文件在，但 jobs 里没有该 upload_id 的记录
+    import sqlite3
+
+    from app.repository.jobs import default_db_path, init_db
+
+    init_db(default_db_path())
+    with sqlite3.connect(default_db_path()) as conn:
+        conn.execute("DELETE FROM jobs")
+    monkeypatch.setattr(IppClient, "print_job", lambda self, *a, **k: 42)
+
+    r = client.post("/api/prints", json={"upload_id": up["upload_id"]})
+    assert r.status_code == 200
+    items = client.get("/api/history").json()["items"]
+    assert len(items) == 1                  # 回退 insert：照常新增一行
+    assert items[0]["upload_id"] == up["upload_id"]
+    assert items[0]["status"] == "submitted"

@@ -5,11 +5,13 @@ import re
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
+from app.api.history import get_client_ip
 from app.config import settings
 from app.models import BusinessError
+from app.repository.jobs import create_upload_record, default_db_path
 from app.services.converter import ConvertError, convert_to_pdf
 from app.services.pdf_utils import page_count
 
@@ -41,8 +43,8 @@ def stored_filename(upload_id: str) -> str:
 
 
 @router.post("/api/uploads")
-async def upload(file: UploadFile = File(...)) -> dict[str, object]:
-    """接收 multipart 文件，转成 PDF 并返回预览信息。"""
+async def upload(request: Request, file: UploadFile = File(...)) -> dict[str, object]:
+    """接收 multipart 文件，转成 PDF 并返回预览信息；上传成功即写一条「未打印」历史。"""
     ext = Path(file.filename or "").suffix.lstrip(".").lower()
     if ext not in ALLOWED_EXTS:
         raise BusinessError(
@@ -92,6 +94,11 @@ async def upload(file: UploadFile = File(...)) -> dict[str, object]:
         pages = page_count(pdf)
     except Exception as exc:  # pypdf 对损坏/伪 PDF 抛出的类型不一，统一转可读错误
         raise BusinessError(f"文件无法解析为 PDF：{exc}") from exc
+
+    # 上传即入库：写一条「未打印」历史，打印时按 upload_id 刷新该条
+    create_upload_record(
+        default_db_path(), upload_id, file.filename or upload_id, get_client_ip(request)
+    )
 
     return {
         "upload_id": upload_id,
