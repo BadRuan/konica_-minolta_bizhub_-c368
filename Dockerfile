@@ -5,14 +5,12 @@ FROM docker.1ms.run/library/python:3.13-slim
 # ===== 构建参数：切换镜像源（默认全部走国内源）=====
 ARG APT_MIRROR=mirrors.tuna.tsinghua.edu.cn
 ARG UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-# pdf.js 下载走 GitHub 加速代理（可按需换成 ghproxy 家族其它域名）
-ARG GH_PROXY=https://ghproxy.net
 
 # ===== 替换 apt 源为清华镜像 =====
 RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources \
  || sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list
 
-# 转换与字体依赖；curl/ca-certificates 供构建期下载 pdf.js
+# 转换与字体依赖
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libreoffice-writer \
     libreoffice-calc \
@@ -34,15 +32,8 @@ ENV UV_COMPILE_BYTECODE=1 \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
-# 应用代码、前端与脚本
+# 应用代码（界面由 Vue 前端容器提供，后端纯 API）
 COPY app ./app
-COPY static ./static
-COPY scripts ./scripts
-
-# 构建期下载 pdf.js：通过 GH_PROXY 走加速代理
-# （要求 scripts/fetch_pdfjs.sh 支持读取 GH_PROXY 环境变量，见下方说明）
-ENV GH_PROXY=${GH_PROXY}
-RUN scripts/fetch_pdfjs.sh
 
 EXPOSE 8088
 CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8088"]
