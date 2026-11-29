@@ -289,3 +289,38 @@ def test_prints_insert_compat(tmp_path, monkeypatch):
     assert len(items) == 1                  # 回退 insert：照常新增一行
     assert items[0]["upload_id"] == up["upload_id"]
     assert items[0]["status"] == "submitted"
+
+
+def test_prints_test_api(tmp_path, monkeypatch):
+    """POST /api/prints/test：mock 提交成功 → 历史出现「打印测试页」记录（upload_id=NULL）。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    monkeypatch.setattr(IppClient, "print_job", lambda self, *a, **k: 42)
+
+    r = client.post("/api/prints/test", json={"sides": "one-sided"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "submitted"
+    assert body["job_id"] == 42
+
+    items = client.get("/api/history").json()["items"]
+    assert len(items) == 1
+    assert items[0]["filename"] == "打印测试页（单面）"
+    assert items[0]["status"] == "submitted"
+    assert items[0]["upload_id"] is None
+
+    # 双面测试页：每次新插一条记录
+    r = client.post("/api/prints/test", json={"sides": "two-sided-long-edge"})
+    assert r.status_code == 200
+    items = client.get("/api/history").json()["items"]
+    assert len(items) == 2
+    assert items[0]["filename"] == "打印测试页（双面）"
+
+
+def test_prints_test_api_invalid_sides_400(tmp_path, monkeypatch):
+    """sides 非法（含打印接口才支持的双面-短边）→ 400。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    for bad in ("two-sided-short-edge", "abc", ""):
+        r = client.post("/api/prints/test", json={"sides": bad})
+        assert r.status_code == 400, f"sides={bad!r} 应被拒绝"

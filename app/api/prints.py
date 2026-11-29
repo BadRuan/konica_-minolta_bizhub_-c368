@@ -9,10 +9,11 @@ from fastapi import APIRouter, Request
 from app.api.history import get_client_ip
 from app.api.uploads import stored_filename, upload_pdf_path
 from app.config import settings
-from app.models import BusinessError, JobCreate, PrintRequest
+from app.models import BusinessError, JobCreate, PrintRequest, TestPageRequest
 from app.repository.jobs import default_db_path, insert_job, update_job_for_print
 from app.services import lpr_client
 from app.services.ipp_client import IppClient, IppError
+from app.testpage import generate_test_pdf
 from app.services.pdf_utils import (
     PageRangeError,
     extract_pages,
@@ -86,12 +87,49 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
         pdf_path.with_name(f"{payload.upload_id}_fit.pdf"),
     )
     pdf_bytes = doc_path.read_bytes()
+    return _submit_and_record(
+        request, pdf_bytes, filename,
+        copies=payload.copies, sides=payload.sides, paper_size=payload.paper_size,
+        page_range=payload.page_range, media=media, upload_id=payload.upload_id,
+    )
 
+
+@router.post("/api/prints/test")
+def create_test_print(payload: TestPageRequest, request: Request) -> dict[str, object]:
+    """提交打印测试页：内置生成 A4 测试页 PDF 并写入历史（upload_id=NULL，每次新插）。"""
+    pdf_bytes = generate_test_pdf(payload.sides)  # sides 非法抛 BusinessError → 400
+    filename = (
+        "打印测试页（双面）" if payload.sides == "two-sided-long-edge" else "打印测试页（单面）"
+    )
+    return _submit_and_record(
+        request, pdf_bytes, filename,
+        copies=1, sides=payload.sides, paper_size="A4", page_range="",
+        media=_resolve_media("A4"), upload_id=None,
+    )
+
+
+def _submit_and_record(
+    request: Request,
+    pdf_bytes: bytes,
+    filename: str,
+    *,
+    copies: int,
+    sides: str,
+    paper_size: str,
+    page_range: str,
+    media: str,
+    upload_id: str | None,
+) -> dict[str, object]:
+    """IPP 提交（失败降 LPR），把结果写入历史并返回接口响应体。
+
+    upload_id 非空时刷新该上传文件的记录，找不到则回退老行为新增一行；
+    为 None（打印测试页）时每次新增一行。
+    """
     status, ipp_job_id, detail = "submitted", None, None
     try:
         ipp_job_id = IppClient(settings.printer_uri).print_job(
             pdf_bytes, filename,
-            copies=payload.copies, sides=payload.sides, media=media,
+            copies=copies, sides=sides, media=media,
         )
     except IppError as ipp_exc:
         logger.warning("IPP 提交失败，降级 LPR：%s", ipp_exc)
@@ -109,17 +147,17 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
         filename=filename,
         client_ip=get_client_ip(request),
         printer=settings.printer_name,
-        copies=payload.copies,
-        duplex=_DUPLEX_TEXT[payload.sides],
-        paper_size=payload.paper_size,
-        page_range=payload.page_range,
+        copies=copies,
+        duplex=_DUPLEX_TEXT[sides],
+        paper_size=paper_size,
+        page_range=page_range,
         submitted_at=datetime.now().astimezone().isoformat(timespec="seconds"),
         status=status,
         ipp_job_id=ipp_job_id,
         error=detail if status == "failed" else None,
-        upload_id=payload.upload_id,
+        upload_id=upload_id,
     )
     # 以上传文件为单位：刷新该 upload_id 的记录；找不到（存量库）则回退老行为新增一行
-    if not update_job_for_print(default_db_path(), payload.upload_id, job):
+    if upload_id is None or not update_job_for_print(default_db_path(), upload_id, job):
         insert_job(default_db_path(), job)
     return {"status": status, "job_id": ipp_job_id, "detail": detail}

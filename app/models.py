@@ -40,3 +40,9 @@ class PrintRequest(BaseModel):
     paper_size: str = "A4"
     page_range: str = ""
     scale_percent: int = 100  # 缩放百分比（10–400）；范围校验放在端点，保证 400 而非 422
+
+
+class TestPageRequest(BaseModel):
+    """POST /api/prints/test 的请求体。"""
+
+    sides: str = "one-sided"  # 仅支持 one-sided / two-sided-long-edge；校验放端点保证 400
