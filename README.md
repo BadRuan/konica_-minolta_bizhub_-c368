@@ -1,12 +1,12 @@
 # 局域网打印服务（KONICA MINOLTA bizhub C368）
 
-局域网内的一键网页打印服务：浏览器上传 PDF / Office 文档，服务端转成 PDF、按页码范围抽页，通过 IPP（RFC 8011 Print-Job）提交到 bizhub C368；IPP 失败自动降级 LPR（RFC 1179）。纯 Python 标准库 + FastAPI，容器一键部署。
+局域网内的一键网页打印服务：浏览器上传 PDF / Office 文档，服务端转成 PDF、按页码范围抽页，通过 IPP（RFC 8011 Print-Job）提交到 bizhub C368；IPP 失败自动降级 LPR（RFC 1179）。前后端分离：Vue SPA 前端容器（nginx，同时反代 API）+ FastAPI API 后端容器，`podman-compose` 一键部署。
 
 ## 功能清单
 
 - 拖拽/选择上传：PDF、PNG/JPG/GIF、DOC/DOCX、XLS/XLSX（默认上限 100 MB）
 - 服务端转换：PDF 直通；doc/xls 等经 LibreOffice 转 PDF（带 CJK 字体）
-- 本地 pdf.js 预览：按页面范围过滤渲染，打印前可核对
+- 前端 pdf.js 预览：按页面范围过滤渲染，打印前可核对
 - 打印设置：份数（默认 1）、单双面（单面 / 双面-长边 / 双面-短边）、纸张（A4 / A3）、页面范围（空 = 全部）、缩放（scale_percent，10–400%，默认 100，服务端 pypdf 缩放后提交）
 - 页面尺寸归一：提交前自动把 PDF 页面归一到所选纸张的精确尺寸（页面尺寸与纸张不匹配时 bizhub C368 会把作业置为 stopped），内容等比适配并居中
 - IPP Print-Job 提交：Job Template 属性（份数/双面/纸张）按 RFC 8011 编入 0x02 属性组
@@ -18,34 +18,38 @@
 ## 架构
 
 ```text
-浏览器单页（static/：index.html + app.js + style.css，pdf.js 本地加载）
-   │
-   ├─ POST /api/uploads ────────► 转换服务（PDF 直通 / LibreOffice）+ 页数解析
-   ├─ GET  /api/uploads/{id}/pdf ► pdf.js 预览（按页码范围过滤）
-   ├─ POST /api/prints ─────────► 页码抽页 ─► IppClient（IPP Print-Job，RFC 8011）
-   │                                    └─失败─► LPR 兜底（RFC 1179）
-   ├─ GET  /api/printer/status ─► Get-Printer-Attributes（只读）
-   └─ GET  /api/history ────────► SQLite（/data/print_server.db）
+浏览器（LAN）── :8088 ──► nginx（frontend 容器，Vue SPA + 反向代理）
+                            ├─ SPA（try_files）──────────► print_server_vue 构建产物
+                            ├─ /api/* ──────────────────► backend:8088（FastAPI，本仓库，仅 API）
+                            └─ /docs /redoc /openapi.json ► backend:8088
+
+backend 内部处理：
+   POST /api/uploads ────────► 转换服务（PDF 直通 / LibreOffice）+ 页数解析
+   GET  /api/uploads/{id}/pdf ► PDF 预览（前端 pdf.js 渲染）
+   POST /api/prints ─────────► 页码抽页 ─► IppClient（IPP Print-Job，RFC 8011）
+                                        └─失败─► LPR 兜底（RFC 1179）
+   GET  /api/printer/status ─► Get-Printer-Attributes（只读）
+   GET  /api/history ────────► SQLite（/data/print_server.db）
 ```
 
-## 部署（podman）
+本仓库只包含 API 后端；前端（Vue 3 + Vite）在 `print_server_vue` 仓库。架构与 API 契约见设计文档 [docs/superpowers/specs/2026-11-29-前后端分离设计.md](../docs/superpowers/specs/2026-11-29-前后端分离设计.md)。
+
+## 部署（podman-compose）
+
+前后端双容器由工作区根的 `docker-compose.yml` 编排（`backend` = 本仓库镜像，`frontend` = `print_server_vue` 镜像，nginx 对外 8088 并反代 API）：
 
 ```bash
-# 1. 构建镜像（含 LibreOffice、CJK 字体、pdf.js）
-podman build -t lan-print-server .
+# 1. 起两个容器（backend 构建含 LibreOffice、CJK 字体；frontend 为 nginx SPA + 反代）
+cd <工作区根>   # 即含 docker-compose.yml 的目录
+mkdir -p /home/ruanfumin/docker/print_server   # 卷：SQLite + 上传暂存
+podman-compose up -d
 
-# 2. 运行：宿主机目录映射到 /data（SQLite + 上传暂存）
-mkdir -p /home/ruanfumin/docker/print_server
-podman run -d --name lan-print-server -p 8088:8088 \
-  -v /home/ruanfumin/docker/print_server:/data \
-  lan-print-server
-
-# 3. 只读验证
+# 2. 只读验证
 curl -s localhost:8088/api/health
 curl -s localhost:8088/api/printer/status
 ```
 
-浏览器访问 `http://<服务器IP>:8088/`。
+浏览器访问 `http://<服务器IP>:8088/`（单入口，由 nginx 提供 SPA 并把 `/api/*`、`/docs` 等反代到 backend）。
 
 ### 环境变量（容器内用 `-e` 追加，字段名即环境变量名，env 前缀为空）
 
@@ -66,7 +70,6 @@ curl -s localhost:8088/api/printer/status
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/` | 单页界面 |
 | GET | `/api/health` | 健康检查 |
 | POST | `/api/uploads` | 上传文件，转 PDF，返回 upload_id / 页数 / 预览地址 |
 | GET | `/api/uploads/{upload_id}/pdf` | 预览用 PDF |
@@ -74,14 +77,13 @@ curl -s localhost:8088/api/printer/status
 | GET | `/api/printer/status` | 打印机状态（离线时 HTTP 200 + `online:false`） |
 | GET | `/api/history?limit=50` | 打印历史，按提交倒序 |
 
-交互式文档见 `/docs`（FastAPI Swagger）。
+交互式文档见 `/docs`（FastAPI Swagger，经 nginx 反代）。
 
 ## 开发与测试
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"   # uv 不在默认 PATH，每条命令都要带
 uv sync                                 # 安装依赖
-bash scripts/fetch_pdfjs.sh             # 下载 pdf.js 到 static/vendor/pdfjs/（预览用）
 uv run pytest -v                        # 全量测试
 
 # 本地运行：默认 DATA_DIR=/data 只在容器内可写，本地必须改
