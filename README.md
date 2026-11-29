@@ -12,7 +12,9 @@
 - IPP Print-Job 提交：Job Template 属性（份数/双面/纸张）按 RFC 8011 编入 0x02 属性组
 - LPR 兜底：IPP 被拒/不可达时自动改走 LPR，结果记入历史
 - 打印机状态：只读 Get-Printer-Attributes，在线/离线、状态与支持介质
-- 打印历史：SQLite 持久化（文件名、来源 IP、打印机、份数、单双面、纸张、页码范围、时间、状态）
+- 打印历史：SQLite 持久化（文件名、来源 IP、打印机、份数、单双面、纸张、页码范围、时间、状态），以上传文件为单位——上传成功即记「未打印」，同一文件再次打印刷新同一条记录，不会漏记
+- 历史查询：按文件名关键字、状态（未打印/已提交/失败）、日期范围筛选，支持分页并返回总条数
+- 打印测试页：内置生成 A4 测试页（网格+灰阶），「单页」=单面 1 张、「双页」=双面 2 页，一键提交并入历史
 - 暂存文件自动清理：上传暂存超过 30 天自动删除（启动时执行一次，之后每 24 小时一次）
 - 更新日志：站内「更新日志」页按版本记录功能变化（数据在前端 `print_server_vue/src/data/changelog.ts` 维护）
 
@@ -75,9 +77,10 @@ curl -s localhost:8088/api/printer/status
 | GET | `/api/health` | 健康检查 |
 | POST | `/api/uploads` | 上传文件，转 PDF，返回 upload_id / 页数 / 预览地址 |
 | GET | `/api/uploads/{upload_id}/pdf` | 预览用 PDF |
-| POST | `/api/prints` | 提交打印（份数/双面/纸张/页码范围/缩放 scale_percent 10–400%），写入历史 |
+| POST | `/api/prints` | 提交打印（份数/双面/纸张/页码范围/缩放 scale_percent 10–400%），刷新对应历史记录 |
+| POST | `/api/prints/test` | 提交打印测试页（`sides`：单页/双页），历史记「打印测试页」 |
 | GET | `/api/printer/status` | 打印机状态（离线时 HTTP 200 + `online:false`） |
-| GET | `/api/history?limit=50` | 打印历史，按提交倒序 |
+| GET | `/api/history` | 打印历史，按提交倒序；参数 `limit`/`offset` 分页、`status`/`keyword`/`date_from`/`date_to` 筛选，返回 `{items, total}` |
 
 交互式文档见 `/docs`（FastAPI Swagger，经 nginx 反代）。
 
