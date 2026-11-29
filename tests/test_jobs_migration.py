@@ -39,7 +39,7 @@ def test_jobs_migration_adds_upload_id(tmp_path):
     with sqlite3.connect(db) as conn:
         cols = [row[1] for row in conn.execute("PRAGMA table_info(jobs)")]
     assert "upload_id" in cols
-    items = list_jobs(db)
+    items, _ = list_jobs(db)
     assert len(items) == 1
     assert items[0].filename == "老记录.pdf"
     assert items[0].upload_id is None      # 老记录无归属上传文件
@@ -49,7 +49,7 @@ def test_create_upload_record_pending(tmp_path):
     """上传成功即写一条「未打印」记录，字段取上传语义的默认值。"""
     db = tmp_path / "print_server.db"
     job_id = create_upload_record(db, "a" * 32, "合同.docx", "10.0.0.5")
-    items = list_jobs(db)
+    items, _ = list_jobs(db)
     assert len(items) == 1
     item = items[0]
     assert item.id == job_id

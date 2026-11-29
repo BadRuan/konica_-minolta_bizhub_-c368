@@ -9,7 +9,7 @@ from app.repository.jobs import default_db_path, insert_job, list_jobs
 from fastapi.testclient import TestClient
 
 
-def _job(filename: str, submitted_at: str) -> JobCreate:
+def _job(filename: str, submitted_at: str, status: str = "submitted") -> JobCreate:
     """构造一条完整的打印历史记录。"""
     return JobCreate(
         filename=filename,
@@ -20,7 +20,7 @@ def _job(filename: str, submitted_at: str) -> JobCreate:
         paper_size="A4",
         page_range="",
         submitted_at=submitted_at,
-        status="submitted",
+        status=status,
         ipp_job_id=None,
         error=None,
     )
@@ -30,13 +30,14 @@ def test_insert_and_list_order(tmp_path):
     db = tmp_path / "print_server.db"
     for i in range(3):
         insert_job(db, _job(f"doc-{i}.pdf", f"2026-11-26T10:0{i}:00+08:00"))
-    items = list_jobs(db)
+    items, _ = list_jobs(db)
     assert len(items) == 3
     # 倒序返回：最新插入的在最前
     assert [item.filename for item in items] == ["doc-2.pdf", "doc-1.pdf", "doc-0.pdf"]
     assert items[0].id > items[-1].id
     # limit 生效
-    assert len(list_jobs(db, limit=2)) == 2
+    limited, _ = list_jobs(db, limit=2)
+    assert len(limited) == 2
 
 
 def test_history_api_returns_items(tmp_path, monkeypatch):
@@ -74,7 +75,7 @@ def test_list_jobs_orders_by_submitted_at_desc(tmp_path):
     # 乱序插入：时间更晚的先入库（id 更小），时间更晚者必须仍排第一
     insert_job(db, _job("late.pdf", "2026-11-26T11:00:00+08:00"))
     insert_job(db, _job("early.pdf", "2026-11-26T10:00:00+08:00"))
-    items = list_jobs(db)
+    items, _ = list_jobs(db)
     assert [item.filename for item in items] == ["late.pdf", "early.pdf"]
     assert items[0].submitted_at == "2026-11-26T11:00:00+08:00"  # 序号 1 为最新
 
@@ -107,3 +108,48 @@ def test_client_ip_direct():
     from app.api.history import get_client_ip
 
     assert get_client_ip(Request(scope)) == "testclient"
+
+
+def test_history_filter(tmp_path, monkeypatch):
+    """关键字/状态/日期筛选与分页：items 为当前页、total 为过滤后总数；不传新参数结构不变。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    db = default_db_path()
+    records = [
+        ("合同-采购.pdf", "submitted", "2026-11-24T09:00:00+08:00"),
+        ("合同-销售.pdf", "failed", "2026-11-25T10:00:00+08:00"),
+        ("发票.pdf", "pending", "2026-11-25T12:00:00+08:00"),
+        ("合同-补充.pdf", "submitted", "2026-11-26T08:00:00+08:00"),
+        ("报告.pdf", "submitted", "2026-11-27T09:00:00+08:00"),
+    ]
+    for name, status, ts in records:
+        insert_job(db, _job(name, ts, status=status))
+    client = TestClient(app)
+
+    # 不传新参数：items 保留旧结构，新增 total
+    body = client.get("/api/history").json()
+    assert set(body) == {"items", "total"}
+    assert body["total"] == 5
+    assert len(body["items"]) == 5
+
+    # 关键字：filename 模糊匹配
+    body = client.get("/api/history?keyword=合同").json()
+    assert body["total"] == 3
+    assert all("合同" in i["filename"] for i in body["items"])
+
+    # 状态过滤
+    body = client.get("/api/history?status=failed").json()
+    assert body["total"] == 1
+    assert body["items"][0]["filename"] == "合同-销售.pdf"
+
+    # 日期区间（含端点）：11-25 两条 + 11-26 一条
+    body = client.get("/api/history?date_from=2026-11-25&date_to=2026-11-26").json()
+    assert body["total"] == 3
+    assert [i["filename"] for i in body["items"]] == [
+        "合同-补充.pdf", "发票.pdf", "合同-销售.pdf",
+    ]
+
+    # 分页：offset=2&limit=2 取第 3、4 条，total 仍是过滤后总数
+    body = client.get("/api/history?limit=2&offset=2").json()
+    assert body["total"] == 5
+    assert len(body["items"]) == 2
+    assert body["items"][0]["filename"] == "发票.pdf"

@@ -127,12 +127,44 @@ def update_job_for_print(db_path: Path, upload_id: str, job: JobCreate) -> bool:
     return hit
 
 
-def list_jobs(db_path: Path, limit: int = 50) -> list[JobOut]:
-    """按 submitted_at 倒序返回最近 limit 条历史记录（同刻按 id 兜底，最新在最前）。"""
+def list_jobs(
+    db_path: Path,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    status: str | None = None,
+    keyword: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> tuple[list[JobOut], int]:
+    """按条件分页查询历史：返回 (倒序条目, 过滤后总数)。
+
+    keyword 对 filename 做字面模糊匹配（% _ \\ 转义为字面量）；
+    date_from/date_to 为 ISO 日期字符串，与 submitted_at 的日期部分比较，含端点。
+    """
     init_db(db_path)
+    where: list[str] = []
+    params: list[object] = []
+    if status:
+        where.append("status = ?")
+        params.append(status)
+    if keyword:
+        # 转义 LIKE 通配符，用户输入按字面匹配
+        escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where.append("filename LIKE ? ESCAPE '\\'")
+        params.append(f"%{escaped}%")
+    if date_from:
+        where.append("substr(submitted_at, 1, 10) >= ?")
+        params.append(date_from)
+    if date_to:
+        where.append("substr(submitted_at, 1, 10) <= ?")
+        params.append(date_to)
+    cond = (" WHERE " + " AND ".join(where)) if where else ""
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
+        total = conn.execute(f"SELECT COUNT(*) FROM jobs{cond}", params).fetchone()[0]
         rows = conn.execute(
-            "SELECT * FROM jobs ORDER BY submitted_at DESC, id DESC LIMIT ?", (limit,)
+            f"SELECT * FROM jobs{cond} ORDER BY submitted_at DESC, id DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
         ).fetchall()
-    return [JobOut(**dict(row)) for row in rows]
+    return [JobOut(**dict(row)) for row in rows], total

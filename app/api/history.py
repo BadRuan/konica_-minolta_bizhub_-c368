@@ -17,6 +17,22 @@ def get_client_ip(request: Request) -> str:
 
 
 @router.get("/api/history")
-def get_history(limit: int = Query(50, ge=1, le=500)) -> dict[str, object]:
-    """按时间倒序返回最近 limit 条打印历史。"""
-    return {"items": [item.model_dump() for item in list_jobs(default_db_path(), limit)]}
+def get_history(
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    status: str | None = Query(None, pattern="^(pending|submitted|failed)$"),
+    keyword: str | None = Query(None),
+    date_from: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    date_to: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+) -> dict[str, object]:
+    """按条件分页返回打印历史：items 为当前页（时间倒序），total 为过滤后总数。"""
+    items, total = list_jobs(
+        default_db_path(),
+        limit=limit,
+        offset=offset,
+        status=status,
+        keyword=keyword,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    return {"items": [item.model_dump() for item in items], "total": total}
