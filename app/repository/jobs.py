@@ -2,12 +2,14 @@
 """打印历史的 SQLite 仓储：建表、插入、按提交时间倒序查询。"""
 
 import logging
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
 
 from app.config import settings
 from app.models import JobCreate, JobOut
+from app.services.pdf_utils import PageRangeError, parse_page_range
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +28,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     status TEXT NOT NULL,
     ipp_job_id INTEGER,
     error TEXT,
-    upload_id TEXT
+    upload_id TEXT,
+    sheets INTEGER NOT NULL DEFAULT 0
 )
 """
 
@@ -36,8 +39,41 @@ def default_db_path() -> Path:
     return settings.data_dir / "print_server.db"
 
 
+def _range_page_count(page_range: str) -> int:
+    """估算 page_range 覆盖的页数（仅存量回填用，复用正式解析器）；空范围与异常按 1 页。"""
+    text = page_range.strip()
+    if not text:
+        return 1
+    nums = [int(n) for n in re.findall(r"\d+", text)]
+    if not nums:
+        return 1
+    try:
+        # 上界取表达式里出现过的最大页码；开区间「4-」因此收敛为 1 页（原 PDF 已不可考）
+        return len(parse_page_range(text, max(nums)))
+    except PageRangeError:
+        return 1
+
+
+def _backfill_sheets(conn: sqlite3.Connection) -> None:
+    """存量回填 sheets：仅 status='submitted' AND sheets=0 的行；已写入值不覆盖。
+
+    页数=page_range 非空按范围页数、空按 1；sheets=ceil(页数/(双面?2:1))×copies。
+    """
+    rows = conn.execute(
+        "SELECT id, page_range, copies, duplex FROM jobs"
+        " WHERE status='submitted' AND sheets=0"
+    ).fetchall()
+    for job_id, page_range, copies, duplex in rows:
+        pages = _range_page_count(page_range or "")
+        per_sheet = 2 if "双面" in (duplex or "") else 1
+        sheets = -(-pages // per_sheet) * copies
+        conn.execute("UPDATE jobs SET sheets=? WHERE id=?", (sheets, job_id))
+    if rows:
+        logger.info("存量记录 sheets 回填完成：%s 行", len(rows))
+
+
 def init_db(db_path: Path) -> None:
-    """确保历史库存在（幂等；WAL 模式）；存量库自动补 upload_id 列，老数据保留。"""
+    """确保历史库存在（幂等；WAL 模式）；存量库自动补 upload_id / sheets 列，老数据保留。"""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(db_path) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
@@ -45,6 +81,11 @@ def init_db(db_path: Path) -> None:
         cols = [row[1] for row in conn.execute("PRAGMA table_info(jobs)")]
         if "upload_id" not in cols:
             conn.execute("ALTER TABLE jobs ADD COLUMN upload_id TEXT")
+        if "sheets" not in cols:
+            conn.execute(
+                "ALTER TABLE jobs ADD COLUMN sheets INTEGER NOT NULL DEFAULT 0"
+            )
+        _backfill_sheets(conn)
 
 
 def insert_job(db_path: Path, job: JobCreate) -> int:
@@ -53,8 +94,8 @@ def insert_job(db_path: Path, job: JobCreate) -> int:
     with sqlite3.connect(db_path) as conn:
         cursor = conn.execute(
             "INSERT INTO jobs (filename, client_ip, printer, copies, duplex,"
-            " paper_size, page_range, submitted_at, status, ipp_job_id, error, upload_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " paper_size, page_range, submitted_at, status, ipp_job_id, error, upload_id, sheets)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 job.filename,
                 job.client_ip,
@@ -68,6 +109,7 @@ def insert_job(db_path: Path, job: JobCreate) -> int:
                 job.ipp_job_id,
                 job.error,
                 job.upload_id,
+                job.sheets,
             ),
         )
         job_id = cursor.lastrowid
@@ -102,7 +144,8 @@ def update_job_for_print(db_path: Path, upload_id: str, job: JobCreate) -> bool:
     with sqlite3.connect(db_path) as conn:
         cursor = conn.execute(
             "UPDATE jobs SET filename=?, client_ip=?, printer=?, copies=?, duplex=?,"
-            " paper_size=?, page_range=?, submitted_at=?, status=?, ipp_job_id=?, error=?"
+            " paper_size=?, page_range=?, submitted_at=?, status=?, ipp_job_id=?, error=?,"
+            " sheets=?"
             " WHERE upload_id=?",
             (
                 job.filename,
@@ -116,6 +159,7 @@ def update_job_for_print(db_path: Path, upload_id: str, job: JobCreate) -> bool:
                 job.status,
                 job.ipp_job_id,
                 job.error,
+                job.sheets,
                 upload_id,
             ),
         )
@@ -168,3 +212,13 @@ def list_jobs(
             (*params, limit, offset),
         ).fetchall()
     return [JobOut(**dict(row)) for row in rows], total
+
+
+def job_stats(db_path: Path) -> tuple[int, int]:
+    """运行统计：(打印次数, 用纸张数)，仅统计 status='submitted'。"""
+    init_db(db_path)
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(sheets), 0) FROM jobs WHERE status='submitted'"
+        ).fetchone()
+    return int(row[0]), int(row[1])
