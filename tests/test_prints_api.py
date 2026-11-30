@@ -324,3 +324,54 @@ def test_prints_test_api_invalid_sides_400(tmp_path, monkeypatch):
     for bad in ("two-sided-short-edge", "abc", ""):
         r = client.post("/api/prints/test", json={"sides": bad})
         assert r.status_code == 400, f"sides={bad!r} 应被拒绝"
+
+
+# —— 内容旋转：API 契约（2026-11-30 打印内容旋转）——
+
+
+def test_rotation_invalid_400_no_history(tmp_path, monkeypatch):
+    """rotation 非法（非 0/90/180/270）→ 400 中文错误、不提交打印、不写历史。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path)
+    captured = _capture_print(monkeypatch)
+
+    for bad in (45, -90, 360, 1):
+        r = client.post("/api/prints", json={
+            "upload_id": up["upload_id"],
+            "rotation": bad,
+        })
+        assert r.status_code == 400, f"rotation={bad!r} 应被拒绝"
+        detail = r.json()["detail"]
+        assert "旋转" in detail          # 中文错误
+        assert str(bad) in detail        # 点名非法值
+    assert captured == []                # 绝不触发打印
+    assert [i["status"] for i in client.get("/api/history").json()["items"]] == ["pending"]
+
+
+def test_rotation_applies_to_submission(tmp_path, monkeypatch):
+    """rotation=90：提交的 PDF 每页 /Rotate=90（累加语义在管线级有单测）。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path)       # 1 页 200x200 空白页
+    captured = _capture_print(monkeypatch)
+
+    r = client.post("/api/prints", json={
+        "upload_id": up["upload_id"],
+        "rotation": 90,
+    })
+    assert r.status_code == 200
+    reader = PdfReader(BytesIO(captured[0]))
+    assert [p.rotation for p in reader.pages] == [90]
+
+
+def test_prints_test_ignores_rotation(tmp_path, monkeypatch):
+    """测试页不受旋转影响：/api/prints/test 带 rotation 也不旋转。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    captured = _capture_print(monkeypatch)
+
+    r = client.post("/api/prints/test", json={"sides": "one-sided", "rotation": 90})
+    assert r.status_code == 200
+    reader = PdfReader(BytesIO(captured[0]))
+    assert [p.rotation for p in reader.pages] == [0]

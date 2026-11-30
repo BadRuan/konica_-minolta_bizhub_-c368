@@ -108,7 +108,9 @@ def _media_points(media: str) -> tuple[float, float]:
     )
 
 
-def fit_to_media(pdf_in: Path, media: str, scale_percent: int, pdf_out: Path) -> Path:
+def fit_to_media(
+    pdf_in: Path, media: str, scale_percent: int, pdf_out: Path, rotation: int = 0
+) -> Path:
     """把 PDF 页面归一到 ``media`` 尺寸并应用缩放比例，写入 ``pdf_out`` 并返回路径。
 
     真机（bizhub C368）对页面尺寸与所选 media 不匹配的作业直接置 stopped，
@@ -116,10 +118,15 @@ def fit_to_media(pdf_in: Path, media: str, scale_percent: int, pdf_out: Path) ->
     MediaBox 设为 media 精确尺寸；页面已匹配且无需缩放时返回原文件不重写。
     ``scale_percent`` 只缩放内容不改变 media 框（超过 100% 时溢出部分对称裁切）。
 
+    ``rotation``（0/90/180/270）在 /Rotate 上累加 ``(原值 + rotation) % 360``
+    （不覆盖文件已带的旋转），fit 按旋转后方向的宽高 contain；90/270 时
+    MediaBox 取 media 旋转后方向（渲染盒 = MediaBox 旋转 /Rotate 后恰为纸张）。
+    ``rotation==0`` 时 /Rotate 与尺寸路径完全不动，零改动。
+
     Raises:
         ValueError: media 名无法解析出毫米尺寸（如 ``letter``）。
 
-    shortcut: 不处理 /Rotate 与 CropBox（LibreOffice 转换产物两者均无）。
+    shortcut: 不处理 CropBox（LibreOffice 转换产物无）。
     """
     target_w, target_h = _media_points(media)
     reader = PdfReader(str(pdf_in))
@@ -127,7 +134,8 @@ def fit_to_media(pdf_in: Path, media: str, scale_percent: int, pdf_out: Path) ->
     for page in reader.pages:
         box = page.mediabox
         if (
-            scale_percent != 100
+            rotation != 0
+            or scale_percent != 100
             or abs(float(box.left)) > 0.05
             or abs(float(box.bottom)) > 0.05
             or abs(float(box.width) - target_w) > 0.05
@@ -144,11 +152,21 @@ def fit_to_media(pdf_in: Path, media: str, scale_percent: int, pdf_out: Path) ->
         box = page.mediabox
         x0, y0 = float(box.left), float(box.bottom)
         w, h = float(box.width), float(box.height)
-        s = min(target_w / w, target_h / h, 1.0) * scale_percent / 100.0
-        tx = (target_w - w * s) / 2 - x0 * s
-        ty = (target_h - h * s) / 2 - y0 * s
+        # 先旋转后 fit：按 /Rotate 总角（累加后）的旋转方向算 contain 与输出框
+        rot = (int(page.rotation or 0) + rotation) % 360
+        if rot % 180 == 90:
+            fit_w, fit_h = h, w
+            out_w, out_h = target_h, target_w
+        else:
+            fit_w, fit_h = w, h
+            out_w, out_h = target_w, target_h
+        s = min(target_w / fit_w, target_h / fit_h, 1.0) * scale_percent / 100.0
+        tx = (out_w - w * s) / 2 - x0 * s
+        ty = (out_h - h * s) / 2 - y0 * s
         page.add_transformation((s, 0, 0, s, tx, ty))
-        page.mediabox = RectangleObject([0, 0, target_w, target_h])
+        page.mediabox = RectangleObject([0, 0, out_w, out_h])
+        if rotation:
+            page.rotation = rot
     with pdf_out.open("wb") as fh:
         writer.write(fh)
     return pdf_out
