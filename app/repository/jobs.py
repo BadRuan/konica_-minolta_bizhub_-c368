@@ -214,11 +214,18 @@ def list_jobs(
     return [JobOut(**dict(row)) for row in rows], total
 
 
-def job_stats(db_path: Path) -> tuple[int, int]:
-    """运行统计：(打印次数, 用纸张数)，仅统计 status='submitted'。"""
+def job_stats(db_path: Path) -> tuple[int, int, int]:
+    """运行统计：(打印次数, 用纸张数, 服务设备数)。
+
+    打印/用纸仅统计 status='submitted'；设备数 = 全部记录的 COUNT(DISTINCT client_ip)
+    （含 pending/failed，上传过即算被服务）。
+    """
     init_db(db_path)
     with sqlite3.connect(db_path) as conn:
         row = conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(sheets), 0) FROM jobs WHERE status='submitted'"
         ).fetchone()
-    return int(row[0]), int(row[1])
+        device_count = conn.execute(
+            "SELECT COUNT(DISTINCT client_ip) FROM jobs"
+        ).fetchone()[0]
+    return int(row[0]), int(row[1]), int(device_count)

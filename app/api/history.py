@@ -40,6 +40,11 @@ def get_history(
 
 @router.get("/api/stats")
 def get_stats() -> dict[str, object]:
-    """运行统计：打印次数与用纸张数（仅统计已提交），since 为统计起始日常量。"""
-    print_count, sheet_count = job_stats(default_db_path())
-    return {"print_count": print_count, "sheet_count": sheet_count, "since": "2026-11-26"}
+    """运行统计：打印次数/用纸张数（仅统计已提交）与服务设备数（全部记录），since 为统计起始日常量。"""
+    print_count, sheet_count, device_count = job_stats(default_db_path())
+    return {
+        "print_count": print_count,
+        "sheet_count": sheet_count,
+        "device_count": device_count,
+        "since": "2026-11-26",
+    }
