@@ -14,6 +14,7 @@
 - 打印机状态：只读 Get-Printer-Attributes，在线/离线、状态与支持介质
 - 打印历史：SQLite 持久化（文件名、来源 IP、打印机、份数、单双面、纸张、页码范围、时间、状态），以上传文件为单位——上传成功即记「未打印」，同一文件再次打印刷新同一条记录，不会漏记
 - 历史查询：按文件名关键字、状态（未打印/已提交/失败）、日期范围筛选，支持分页并返回总条数
+- 运行统计：`GET /api/stats` 返回累计打印次数与用纸张数（仅统计已提交，`since: 2026-11-26`；存量记录自动回填）
 - 打印测试页：内置生成 A4 测试页（网格+灰阶），「单页」=单面 1 张、「双页」=双面 2 页，一键提交并入历史
 - 暂存文件自动清理：上传暂存超过 30 天自动删除（启动时执行一次，之后每 24 小时一次）
 - 更新日志：站内「更新日志」页按版本记录功能变化（数据在前端 `print_server_vue/src/data/changelog.ts` 维护）
@@ -81,6 +82,7 @@ curl -s localhost:8088/api/printer/status
 | POST | `/api/prints/test` | 提交打印测试页（`sides`：单页/双页），历史记「打印测试页」 |
 | GET | `/api/printer/status` | 打印机状态（离线时 HTTP 200 + `online:false`） |
 | GET | `/api/history` | 打印历史，按提交倒序；参数 `limit`/`offset` 分页、`status`/`keyword`/`date_from`/`date_to` 筛选，返回 `{items, total}` |
+| GET | `/api/stats` | 运行统计，仅统计已提交，返回 `{print_count, sheet_count, since}` |
 
 交互式文档见 `/docs`（FastAPI Swagger，经 nginx 反代）。
 

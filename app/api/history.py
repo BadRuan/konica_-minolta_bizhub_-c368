@@ -3,7 +3,7 @@
 
 from fastapi import APIRouter, Query, Request
 
-from app.repository.jobs import default_db_path, list_jobs
+from app.repository.jobs import default_db_path, job_stats, list_jobs
 
 router = APIRouter()
 
@@ -36,3 +36,10 @@ def get_history(
         date_to=date_to,
     )
     return {"items": [item.model_dump() for item in items], "total": total}
+
+
+@router.get("/api/stats")
+def get_stats() -> dict[str, object]:
+    """运行统计：打印次数与用纸张数（仅统计已提交），since 为统计起始日常量。"""
+    print_count, sheet_count = job_stats(default_db_path())
+    return {"print_count": print_count, "sheet_count": sheet_count, "since": "2026-11-26"}

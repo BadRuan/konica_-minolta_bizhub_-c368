@@ -22,6 +22,7 @@ class JobCreate(BaseModel):
     ipp_job_id: int | None = None
     error: str | None = None
     upload_id: str | None = None
+    sheets: int = 0  # 本单用纸张数；0 表示历史回填/未打印，不计入统计
 
 
 class JobOut(JobCreate):

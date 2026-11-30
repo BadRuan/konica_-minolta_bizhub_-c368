@@ -78,6 +78,10 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
     if pages is not None:
         doc_path = pdf_path.with_name(f"{payload.upload_id}.range.pdf")
         extract_pages(pdf_path, pages, doc_path)
+    # 用纸张数：页码范围页数或整份页数，双面每张 2 页，再乘份数
+    sheet_pages = len(pages) if pages is not None else page_count(pdf_path)
+    per_sheet = 2 if payload.sides != "one-sided" else 1
+    sheets = -(-sheet_pages // per_sheet) * payload.copies
     # 页面尺寸必须归一到所选 media：真机对页面尺寸≠media 的作业置 stopped；
     # 100% 且页面已匹配时 fit_to_media 返回原文件不重写
     doc_path = fit_to_media(
@@ -91,6 +95,7 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
         request, pdf_bytes, filename,
         copies=payload.copies, sides=payload.sides, paper_size=payload.paper_size,
         page_range=payload.page_range, media=media, upload_id=payload.upload_id,
+        sheets=sheets,
     )
 
 
@@ -105,6 +110,7 @@ def create_test_print(payload: TestPageRequest, request: Request) -> dict[str, o
         request, pdf_bytes, filename,
         copies=1, sides=payload.sides, paper_size="A4", page_range="",
         media=_resolve_media("A4"), upload_id=None,
+        sheets=1,  # 测试页固定 1 张
     )
 
 
@@ -119,6 +125,7 @@ def _submit_and_record(
     page_range: str,
     media: str,
     upload_id: str | None,
+    sheets: int,
 ) -> dict[str, object]:
     """IPP 提交（失败降 LPR），把结果写入历史并返回接口响应体。
 
@@ -156,6 +163,7 @@ def _submit_and_record(
         ipp_job_id=ipp_job_id,
         error=detail if status == "failed" else None,
         upload_id=upload_id,
+        sheets=sheets,
     )
     # 以上传文件为单位：刷新该 upload_id 的记录；找不到（存量库）则回退老行为新增一行
     if upload_id is None or not update_job_for_print(default_db_path(), upload_id, job):
