@@ -72,7 +72,7 @@ def _upload(client: TestClient, tmp_path: Path, pages: int = 1) -> str:
 
 
 def test_print_single_side_copies_sheets(tmp_path, monkeypatch):
-    """提交打印（1 页范围、份数 2、单面）后 job_stats = (1, 2)。"""
+    """提交打印（1 页范围、份数 2、单面）后 job_stats = (1, 2, 1)。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(IppClient, "print_job", lambda self, *a, **k: 42)
     client = TestClient(app)
@@ -81,11 +81,11 @@ def test_print_single_side_copies_sheets(tmp_path, monkeypatch):
         "upload_id": upload_id, "page_range": "1", "copies": 2, "sides": "one-sided",
     })
     assert r.status_code == 200
-    assert jobs.job_stats(jobs.default_db_path()) == (1, 2)
+    assert jobs.job_stats(jobs.default_db_path()) == (1, 2, 1)
 
 
 def test_print_duplex_short_edge_sheets(tmp_path, monkeypatch):
-    """双面（two-sided-short-edge、2 页、1 份）= (1, 1)：双面按 2 页/张折算。"""
+    """双面（two-sided-short-edge、2 页、1 份）= (1, 1, 1)：双面按 2 页/张折算。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(IppClient, "print_job", lambda self, *a, **k: 42)
     client = TestClient(app)
@@ -95,7 +95,7 @@ def test_print_duplex_short_edge_sheets(tmp_path, monkeypatch):
         "upload_id": upload_id, "sides": "two-sided-short-edge",
     })
     assert r.status_code == 200
-    assert jobs.job_stats(jobs.default_db_path()) == (1, 1)
+    assert jobs.job_stats(jobs.default_db_path()) == (1, 1, 1)
 
 
 def test_test_page_one_sheet_each(tmp_path, monkeypatch):
@@ -104,11 +104,11 @@ def test_test_page_one_sheet_each(tmp_path, monkeypatch):
     monkeypatch.setattr(IppClient, "print_job", lambda self, *a, **k: 42)
     client = TestClient(app)
     assert client.post("/api/prints/test", json={"sides": "one-sided"}).status_code == 200
-    assert jobs.job_stats(jobs.default_db_path()) == (1, 1)
+    assert jobs.job_stats(jobs.default_db_path()) == (1, 1, 1)
     assert client.post(
         "/api/prints/test", json={"sides": "two-sided-long-edge"}
     ).status_code == 200
-    assert jobs.job_stats(jobs.default_db_path()) == (2, 2)
+    assert jobs.job_stats(jobs.default_db_path()) == (2, 2, 1)
 
 
 def test_stats_exclude_failed_and_pending(tmp_path):
@@ -117,7 +117,7 @@ def test_stats_exclude_failed_and_pending(tmp_path):
     jobs.insert_job(db, _job(status="submitted", sheets=3))
     jobs.insert_job(db, _job(status="failed", sheets=5))
     jobs.insert_job(db, _job(status="pending", sheets=7))
-    assert jobs.job_stats(db) == (1, 3)
+    assert jobs.job_stats(db) == (1, 3, 1)
 
 
 def test_backfill_sheets_idempotent(tmp_path):
@@ -161,7 +161,7 @@ def test_backfill_sheets_idempotent(tmp_path):
 
 
 def test_api_stats(tmp_path, monkeypatch):
-    """GET /api/stats 返回 {print_count, sheet_count, since}。"""
+    """GET /api/stats 返回 {print_count, sheet_count, device_count, since}。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     db = jobs.default_db_path()
     jobs.insert_job(db, _job(status="submitted", sheets=3))
@@ -170,4 +170,20 @@ def test_api_stats(tmp_path, monkeypatch):
     client = TestClient(app)
     r = client.get("/api/stats")
     assert r.status_code == 200
-    assert r.json() == {"print_count": 2, "sheet_count": 5, "since": "2026-11-26"}
+    assert r.json() == {
+        "print_count": 2, "sheet_count": 5, "device_count": 1, "since": "2026-11-26",
+    }
+
+
+def test_device_count_includes_pending(tmp_path):
+    """device_count 统计全部状态的不同 client_ip：两个 IP（其一 pending）计 2。"""
+    db = tmp_path / "print_server.db"
+    jobs.insert_job(db, _job(client_ip="10.0.0.1", status="submitted", sheets=3))
+    jobs.insert_job(db, _job(client_ip="10.0.0.2", status="pending", sheets=7))
+    assert jobs.job_stats(db) == (1, 3, 2)
+
+
+def test_device_count_empty_db(tmp_path):
+    """空库 job_stats 为 (0, 0, 0)，device_count 不报错。"""
+    db = tmp_path / "print_server.db"
+    assert jobs.job_stats(db) == (0, 0, 0)
