@@ -187,74 +187,85 @@ def test_fit_to_media_rejects_unknown_media(tmp_path: Path):
         fit_to_media(pdf_in, "letter", 100, tmp_path / "fit.pdf")
 
 
-# —— 内容旋转：/Rotate 累加折入 fit 管线（2026-11-30 打印内容旋转）——
+# —— 逐页内容旋转：/Rotate 累加折入 fit 管线（2026-11-30 打印内容旋转 v2）——
 
 
-def _make_rotated_pdf(path: Path, pages: int, rotate: int) -> Path:
-    """生成多页 PDF，每页预置 /Rotate（模拟文件已带旋转）。"""
+def _make_rot_pdf(path: Path, specs: list[tuple[float, float, int]]) -> Path:
+    """按 [(宽, 高, /Rotate)] 生成多页 PDF，模拟文件已带旋转。"""
     writer = PdfWriter()
-    for _ in range(pages):
-        page = writer.add_blank_page(width=200, height=100)
+    for width, height, rotate in specs:
+        page = writer.add_blank_page(width=width, height=height)
         page.rotation = rotate
     with path.open("wb") as fh:
         writer.write(fh)
     return path
 
 
-@pytest.mark.parametrize("orig, add, expect", [(90, 90, 180), (270, 180, 90)])
-def test_fit_to_media_rotation_adds_to_existing_rotate(
-    tmp_path: Path, orig: int, add: int, expect: int
-):
-    """/Rotate 是累加语义：文件已带 90° 再转 90° 得 180°，不覆盖原值。"""
-    pdf_in = _make_rotated_pdf(tmp_path / "src.pdf", pages=2, rotate=orig)
+def test_fit_to_media_partial_page_rotation(tmp_path: Path):
+    """逐页稀疏映射：只转指定页，其余页不旋转；转 90° 页 MediaBox 换向。"""
+    pdf_in = _make_rot_pdf(tmp_path / "src.pdf", [(200, 100, 0)] * 3)
 
-    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf", rotation=add)
+    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf", page_rotations={2: 90})
 
-    assert out == tmp_path / "fit.pdf"
-    assert [p.rotation for p in PdfReader(str(out)).pages] == [expect, expect]
-
-
-def test_fit_to_media_rotation_sets_rotate_on_plain_file(tmp_path: Path):
-    """无 /Rotate 的文件 rotation=90 → 每页 /Rotate=90（多页都写）。"""
-    pdf_in = _make_pdf(tmp_path / "src.pdf", 2)
-
-    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf", rotation=90)
-
-    assert [p.rotation for p in PdfReader(str(out)).pages] == [90, 90]
+    reader = PdfReader(str(out))
+    assert [p.rotation for p in reader.pages] == [0, 90, 0]
+    box2 = reader.pages[1].mediabox
+    assert (float(box2.width), float(box2.height)) == (841.89, 595.28)
+    for page in (reader.pages[0], reader.pages[2]):
+        box = page.mediabox
+        assert (float(box.width), float(box.height)) == (595.28, 841.89)
 
 
-def test_fit_to_media_rotation_zero_leaves_rotate_untouched(tmp_path: Path):
-    """rotation=0：/Rotate 保持原值——已匹配直通原文件；需 fit 时重写也不清零。"""
-    # 已匹配 A4 + /Rotate=90 → 原文件直通（零改动路径）
+def test_fit_to_media_rotation_adds_to_existing_rotate(tmp_path: Path):
+    """/Rotate 累加语义：已有 90° 页再转 90° 得 180°，已有 270° 页转 90° 得 0°。"""
+    pdf_in = _make_rot_pdf(tmp_path / "src.pdf", [(200, 100, 90), (200, 100, 270)])
+
+    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf", page_rotations={1: 90, 2: 90})
+
+    assert [p.rotation for p in PdfReader(str(out)).pages] == [180, 0]
+
+
+def test_fit_to_media_empty_rotations_changes_nothing(tmp_path: Path):
+    """空映射零改动：已匹配文件直通原文件；需 fit 重写时也不清零 /Rotate。"""
     writer = PdfWriter()
     page = writer.add_blank_page(width=595.28, height=841.89)
     page.rotation = 90
     pdf_in = tmp_path / "src.pdf"
     with pdf_in.open("wb") as fh:
         writer.write(fh)
-    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf", rotation=0)
+
+    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf", page_rotations={})
     assert out == pdf_in
     assert not (tmp_path / "fit.pdf").exists()
 
-    # 需 fit（200x100）+ /Rotate=90 → 重写后 /Rotate 仍 90
-    pdf_in2 = _make_rotated_pdf(tmp_path / "src2.pdf", pages=1, rotate=90)
-    out2 = fit_to_media(pdf_in2, "iso_a4_210x297mm", 100, tmp_path / "fit2.pdf", rotation=0)
+    pdf_in2 = _make_rot_pdf(tmp_path / "src2.pdf", [(200, 100, 90)])
+    out2 = fit_to_media(pdf_in2, "iso_a4_210x297mm", 100, tmp_path / "fit2.pdf", page_rotations={})
     assert out2 == tmp_path / "fit2.pdf"
     assert PdfReader(str(out2)).pages[0].rotation == 90
 
 
+def test_fit_to_media_ignores_out_of_range_keys(tmp_path: Path):
+    """超出实际页数的键忽略不报错：仅越界键 → 直通；越界+合法键 → 只转合法页。"""
+    pdf_in = _make_rot_pdf(tmp_path / "src.pdf", [(595.28, 841.89, 0)] * 2)
+    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf", page_rotations={99: 90})
+    assert out == pdf_in
+
+    pdf_in2 = _make_rot_pdf(tmp_path / "src2.pdf", [(200, 100, 0)] * 2)
+    out2 = fit_to_media(pdf_in2, "iso_a4_210x297mm", 100, tmp_path / "fit2.pdf", page_rotations={1: 90, 99: 180})
+    assert [p.rotation for p in PdfReader(str(out2)).pages] == [90, 0]
+
+
 def test_fit_to_media_rotates_before_fit(tmp_path: Path):
-    """先旋转后 fit：横向 A4 转 90° 提交纵向 A4 → 按旋转后方向（595×842）contain（缩放 1.0）。
+    """先旋转后 fit：1200×300 横条页转 90° 提交 A4 → 按旋转后方向 contain。
 
-    旧方向 fit 会把 842×595 contain 进 A4 缩 0.707——该断言钉住顺序。
-    旋转 90/270 时输出 MediaBox 取 media 旋转后方向（/Rotate 渲染盒 = MediaBox 旋转 r）。
+    缩放 = min(595.28/300, 841.89/1200, 1) ≈ 0.702；若先 fit 后旋转则为
+    min(595.28/1200, 841.89/300, 1) ≈ 0.496——该断言钉住顺序。
     """
-    pdf_in = _make_page_pdf(tmp_path / "src.pdf", 841.89, 595.28)
+    pdf_in = _make_page_pdf(tmp_path / "src.pdf", 1200, 300)
 
-    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf", rotation=90)
+    out = fit_to_media(pdf_in, "iso_a4_210x297mm", 100, tmp_path / "fit.pdf", page_rotations={1: 90})
 
-    assert _cm_scale(out) == pytest.approx(1.0, abs=0.001)
+    assert _cm_scale(out) == pytest.approx(0.702, abs=0.001)
     box = PdfReader(str(out)).pages[0].mediabox
-    assert float(box.width) == 841.89
-    assert float(box.height) == 595.28
+    assert (float(box.width), float(box.height)) == (841.89, 595.28)
     assert PdfReader(str(out)).pages[0].rotation == 90

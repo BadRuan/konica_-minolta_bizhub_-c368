@@ -23,9 +23,9 @@ def _make_pdf(path: Path, pages: int = 1) -> Path:
     return path
 
 
-def _upload(client: TestClient, tmp_path: Path, filename: str = "报告.pdf") -> dict:
-    """上传一个 1 页 PDF，返回响应体。"""
-    pdf = _make_pdf(tmp_path / "src.pdf", pages=1)
+def _upload(client: TestClient, tmp_path: Path, filename: str = "报告.pdf", pages: int = 1) -> dict:
+    """上传一个多页空白 PDF，返回响应体。"""
+    pdf = _make_pdf(tmp_path / "src.pdf", pages=pages)
     r = client.post(
         "/api/uploads",
         files={"file": (filename, pdf.read_bytes(), "application/pdf")},
@@ -326,52 +326,89 @@ def test_prints_test_api_invalid_sides_400(tmp_path, monkeypatch):
         assert r.status_code == 400, f"sides={bad!r} 应被拒绝"
 
 
-# —— 内容旋转：API 契约（2026-11-30 打印内容旋转）——
+# —— 逐页内容旋转：API 契约（2026-11-30 打印内容旋转 v2）——
 
 
-def test_rotation_invalid_400_no_history(tmp_path, monkeypatch):
-    """rotation 非法（非 0/90/180/270）→ 400 中文错误、不提交打印、不写历史。"""
+def test_print_page_rotations_per_page(tmp_path, monkeypatch):
+    """page_rotations 逐页生效：3 页文件只转第 2 页，其余页不旋转。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path, pages=3)      # 3 页 200x200 空白页
+    captured = _capture_print(monkeypatch)
+
+    r = client.post("/api/prints", json={
+        "upload_id": up["upload_id"],
+        "page_rotations": {"2": 90},
+    })
+    assert r.status_code == 200
+    reader = PdfReader(BytesIO(captured[0]))
+    assert [p.rotation for p in reader.pages] == [0, 90, 0]
+
+
+def test_print_page_rotations_use_original_page_numbers(tmp_path, monkeypatch):
+    """页码语义=原文件页码：page_range 只决定打印哪些页，每页取自身角度。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path, pages=3)
+    captured = _capture_print(monkeypatch)
+
+    r = client.post("/api/prints", json={
+        "upload_id": up["upload_id"],
+        "page_range": "2-3",
+        "page_rotations": {"3": 90},
+    })
+    assert r.status_code == 200
+    reader = PdfReader(BytesIO(captured[0]))
+    assert [p.rotation for p in reader.pages] == [0, 90]
+
+
+def test_print_page_rotations_invalid_key_400(tmp_path, monkeypatch):
+    """旋转键非正整数（0/-1/垃圾）→ 400 中文错误、不提交打印、不写历史。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     client = TestClient(app)
     up = _upload(client, tmp_path)
     captured = _capture_print(monkeypatch)
 
-    for bad in (45, -90, 360, 1):
+    for bad in ("0", "-1", "abc"):
         r = client.post("/api/prints", json={
             "upload_id": up["upload_id"],
-            "rotation": bad,
+            "page_rotations": {bad: 90},
         })
-        assert r.status_code == 400, f"rotation={bad!r} 应被拒绝"
+        assert r.status_code == 400, f"页码 {bad!r} 应被拒绝"
         detail = r.json()["detail"]
         assert "旋转" in detail          # 中文错误
-        assert str(bad) in detail        # 点名非法值
+        assert bad in detail             # 点名非法键
     assert captured == []                # 绝不触发打印
     assert [i["status"] for i in client.get("/api/history").json()["items"]] == ["pending"]
 
 
-def test_rotation_applies_to_submission(tmp_path, monkeypatch):
-    """rotation=90：提交的 PDF 每页 /Rotate=90（累加语义在管线级有单测）。"""
+def test_print_page_rotations_invalid_value_400(tmp_path, monkeypatch):
+    """旋转值非 0/90/180/270（含垃圾）→ 400 中文错误、不提交打印、不写历史。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     client = TestClient(app)
-    up = _upload(client, tmp_path)       # 1 页 200x200 空白页
+    up = _upload(client, tmp_path)
     captured = _capture_print(monkeypatch)
 
-    r = client.post("/api/prints", json={
-        "upload_id": up["upload_id"],
-        "rotation": 90,
-    })
-    assert r.status_code == 200
-    reader = PdfReader(BytesIO(captured[0]))
-    assert [p.rotation for p in reader.pages] == [90]
+    for bad in (45, -90, 360, "abc"):
+        r = client.post("/api/prints", json={
+            "upload_id": up["upload_id"],
+            "page_rotations": {"1": bad},
+        })
+        assert r.status_code == 400, f"角度 {bad!r} 应被拒绝"
+        detail = r.json()["detail"]
+        assert "旋转" in detail
+        assert str(bad) in detail
+    assert captured == []
+    assert [i["status"] for i in client.get("/api/history").json()["items"]] == ["pending"]
 
 
-def test_prints_test_ignores_rotation(tmp_path, monkeypatch):
-    """测试页不受旋转影响：/api/prints/test 带 rotation 也不旋转。"""
+def test_prints_test_ignores_page_rotations(tmp_path, monkeypatch):
+    """测试页不受旋转影响：/api/prints/test 带 page_rotations 忽略该字段，不报错不旋转。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     client = TestClient(app)
     captured = _capture_print(monkeypatch)
 
-    r = client.post("/api/prints/test", json={"sides": "one-sided", "rotation": 90})
+    r = client.post("/api/prints/test", json={"sides": "one-sided", "page_rotations": {"1": 90}})
     assert r.status_code == 200
     reader = PdfReader(BytesIO(captured[0]))
     assert [p.rotation for p in reader.pages] == [0]

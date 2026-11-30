@@ -78,7 +78,7 @@ curl -s localhost:8088/api/printer/status
 | GET | `/api/health` | 健康检查 |
 | POST | `/api/uploads` | 上传文件，转 PDF，返回 upload_id / 页数 / 预览地址 |
 | GET | `/api/uploads/{upload_id}/pdf` | 预览用 PDF |
-| POST | `/api/prints` | 提交打印（份数/双面/纸张/页码范围/缩放 scale_percent 10–400%/旋转 rotation 0/90/180/270°），刷新对应历史记录 |
+| POST | `/api/prints` | 提交打印（份数/双面/纸张/页码范围/缩放 scale_percent 10–400%/逐页旋转 page_rotations：原文件页码→0/90/180/270°），刷新对应历史记录 |
 | POST | `/api/prints/test` | 提交打印测试页（`sides`：单页/双页），历史记「打印测试页」 |
 | GET | `/api/printer/status` | 打印机状态（离线时 HTTP 200 + `online:false`） |
 | GET | `/api/history` | 打印历史，按提交倒序；参数 `limit`/`offset` 分页、`status`/`keyword`/`date_from`/`date_to` 筛选，返回 `{items, total}` |

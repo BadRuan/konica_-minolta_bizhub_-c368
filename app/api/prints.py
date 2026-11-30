@@ -48,6 +48,33 @@ def _resolve_media(paper_size: str) -> str:
     raise BusinessError(f"不支持的纸张：{paper_size}（支持 A4 / A3）")
 
 
+def _as_int(value: object) -> int | None:
+    """把 JSON 里形似整数的值（int 或纯数字字符串）转成 int，其余返回 None。"""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.lstrip("-").isdigit() and text.lstrip("-"):
+            return int(text)
+    return None
+
+
+def _checked_page_rotations(raw: dict) -> dict[int, int]:
+    """校验逐页旋转映射并归一为 {int 页码: int 角度}；非法键/值 → 400 中文错误。"""
+    rotations: dict[int, int] = {}
+    for key, value in (raw or {}).items():
+        page_no = _as_int(key)
+        if page_no is None or page_no < 1:
+            raise BusinessError(f"旋转页码非法：{key}（页码须为正整数）")
+        angle = _as_int(value)
+        if angle not in (0, 90, 180, 270):
+            raise BusinessError(f"旋转角度非法：{value}（允许 0、90、180、270）")
+        rotations[page_no] = angle
+    return rotations
+
+
 @router.post("/api/prints")
 def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
     """提交打印作业；IPP 失败降级 LPR，无论成败都写入历史。"""
@@ -68,8 +95,7 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
         raise BusinessError(f"份数超出范围：{payload.copies}（允许 1–999）")
     if not 10 <= payload.scale_percent <= 400:
         raise BusinessError(f"缩放比例超出范围：{payload.scale_percent}%（允许 10–400）")
-    if payload.rotation not in (0, 90, 180, 270):
-        raise BusinessError(f"旋转角度非法：{payload.rotation}（允许 0、90、180、270）")
+    rotations = _checked_page_rotations(payload.page_rotations)
     if payload.sides not in _DUPLEX_TEXT:
         raise BusinessError(f"不支持的单双面选项：{payload.sides}（one-sided / "
                             "two-sided-long-edge / two-sided-short-edge）")
@@ -77,9 +103,12 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
     filename = payload.filename or stored_filename(payload.upload_id) or payload.upload_id
 
     doc_path = pdf_path
+    fit_rotations = rotations
     if pages is not None:
         doc_path = pdf_path.with_name(f"{payload.upload_id}.range.pdf")
         extract_pages(pdf_path, pages, doc_path)
+        # 页码语义=原文件页码：换算成抽页后文档的页序，每页取自身角度
+        fit_rotations = {j: rotations[p] for j, p in enumerate(pages, 1) if p in rotations}
     # 用纸张数：页码范围页数或整份页数，双面每张 2 页，再乘份数
     sheet_pages = len(pages) if pages is not None else page_count(pdf_path)
     per_sheet = 2 if payload.sides != "one-sided" else 1
@@ -91,7 +120,7 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
         media,
         payload.scale_percent,
         pdf_path.with_name(f"{payload.upload_id}_fit.pdf"),
-        rotation=payload.rotation,
+        page_rotations=fit_rotations,
     )
     pdf_bytes = doc_path.read_bytes()
     return _submit_and_record(

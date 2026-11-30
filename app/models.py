@@ -41,7 +41,9 @@ class PrintRequest(BaseModel):
     paper_size: str = "A4"
     page_range: str = ""
     scale_percent: int = 100  # 缩放百分比（10–400）；范围校验放在端点，保证 400 而非 422
-    rotation: int = 0  # 内容旋转角度（0/90/180/270）；非法值端点返回 400
+    # 逐页旋转 {原文件页码(1-based): 0/90/180/270}，稀疏缺省不旋转；
+    # 键值校验放在端点，保证 400 而非 422（宽松 dict：垃圾键值不触发 pydantic 422）
+    page_rotations: dict = {}
 
 
 class TestPageRequest(BaseModel):
