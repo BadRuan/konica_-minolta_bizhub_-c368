@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 from pathlib import Path
@@ -122,16 +123,14 @@ def fit_to_media(
     MediaBox 设为 media 精确尺寸；页面已匹配且无需缩放时返回原文件不重写。
     ``scale_percent`` 只缩放内容不改变 media 框（超过 100% 时溢出部分对称裁切）。
 
-    ``page_rotations`` 逐页旋转（键=``pdf_in`` 的 1-based 页序，值 0/90/180/270），
-    在 /Rotate 上累加 ``(原值 + 角度) % 360``（不覆盖文件已带的旋转），先旋转后 fit：
-    90/270 页按旋转后方向 contain、MediaBox 取 media 旋转后方向（渲染盒 =
-    MediaBox 旋转 /Rotate 后恰为纸张）。键超出实际页数或角度为 0 的条目忽略；
-    映射为空（或全被忽略）且无需缩放时返回原文件不重写，零改动。
+    ``page_rotations`` 逐页旋转内容（键=``pdf_in`` 的 1-based 页序，值 0/90/180/270）。
+    重写时先把文件原有 /Rotate 折入内容，再把用户旋转、contain 缩放和居中合成一个
+    CTM；MediaBox/CropBox 始终保持 media 固定方向，最终 /Rotate=0。90/270° 仅交换
+    contain 计算的宽高。键超出实际页数或角度为 0 的条目忽略；映射为空（或全被
+    忽略）且无需缩放时返回原文件不重写，零改动。
 
     Raises:
         ValueError: media 名无法解析出毫米尺寸（如 ``letter``）。
-
-    shortcut: 不处理 CropBox（LibreOffice 转换产物无）。
     """
     target_w, target_h = _media_points(media)
     reader = PdfReader(str(pdf_in))
@@ -159,25 +158,24 @@ def fit_to_media(
     # clone_from 整体克隆后再变换（pypdf 要求页挂到 writer 上才能 add_transformation）
     writer = PdfWriter(clone_from=str(pdf_in))
     for page_no, page in enumerate(writer.pages, start=1):
+        # 原有 /Rotate 先归一到内容；之后所有几何都基于未旋转的固定纸张。
+        page.transfer_rotation_to_content()
         box = page.mediabox
         x0, y0 = float(box.left), float(box.bottom)
         w, h = float(box.width), float(box.height)
+        cx, cy = x0 + w / 2, y0 + h / 2
         deg = rotations.get(page_no, 0)
-        # 先旋转后 fit：按 /Rotate 总角（累加后）的旋转方向算 contain 与输出框
-        rot = (int(page.rotation or 0) + deg) % 360
-        if deg and rot % 180 == 90:
-            fit_w, fit_h = h, w
-            out_w, out_h = target_h, target_w
-        else:
-            fit_w, fit_h = w, h
-            out_w, out_h = target_w, target_h
+        fit_w, fit_h = (h, w) if deg % 180 == 90 else (w, h)
         s = min(target_w / fit_w, target_h / fit_h, 1.0) * scale_percent / 100.0
-        tx = (out_w - w * s) / 2 - x0 * s
-        ty = (out_h - h * s) / 2 - y0 * s
-        page.add_transformation((s, 0, 0, s, tx, ty))
-        page.mediabox = RectangleObject([0, 0, out_w, out_h])
-        if deg:
-            page.rotation = rot
+        angle = math.radians(deg)
+        cos_a, sin_a = math.cos(angle), math.sin(angle)
+        a, b, c, d = s * cos_a, -s * sin_a, s * sin_a, s * cos_a
+        tx = target_w / 2 - a * cx - c * cy
+        ty = target_h / 2 - b * cx - d * cy
+        page.add_transformation((a, b, c, d, tx, ty))
+        page.mediabox = RectangleObject([0, 0, target_w, target_h])
+        page.cropbox = RectangleObject([0, 0, target_w, target_h])
+        page.rotation = 0
     with pdf_out.open("wb") as fh:
         writer.write(fh)
     return pdf_out

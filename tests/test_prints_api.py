@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import ContentStream, DecodedStreamObject
 
 from app.config import settings
 from app.main import app
@@ -14,10 +15,13 @@ from app.services.ipp_client import IppError, IppClient
 
 
 def _make_pdf(path: Path, pages: int = 1) -> Path:
-    """生成指定页数的空白 PDF。"""
+    """生成指定页数、带真实路径内容的 PDF。"""
     writer = PdfWriter()
     for _ in range(pages):
-        writer.add_blank_page(width=200, height=200)
+        page = writer.add_blank_page(width=200, height=200)
+        stream = DecodedStreamObject()
+        stream.set_data(b"17 11 m 163 29 l 41 83 l S")
+        page.replace_contents(stream)
     with path.open("wb") as fh:
         writer.write(fh)
     return path
@@ -329,11 +333,26 @@ def test_prints_test_api_invalid_sides_400(tmp_path, monkeypatch):
 # —— 逐页内容旋转：API 契约（2026-11-30 打印内容旋转 v2）——
 
 
+def _content_ctm(page) -> tuple[float, ...]:
+    """读取实际提交 PDF 页面内容流的第一个 CTM。"""
+    stream = ContentStream(page.get_contents(), page.pdf)
+    for operands, operator in stream.operations:
+        if operator == b"cm":
+            return tuple(float(value) for value in operands)
+    raise AssertionError("页面内容流缺少 cm 变换")
+
+
+def _assert_fixed_a4_page(page) -> None:
+    assert page.rotation == 0
+    assert float(page.mediabox.width) == pytest.approx(595.28, abs=0.01)
+    assert float(page.mediabox.height) == pytest.approx(841.89, abs=0.01)
+
+
 def test_print_page_rotations_per_page(tmp_path, monkeypatch):
-    """page_rotations 逐页生效：3 页文件只转第 2 页，其余页不旋转。"""
+    """page_rotations 只旋转第 2 页内容；实际 IPP 字节全为固定 A4、/Rotate=0。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     client = TestClient(app)
-    up = _upload(client, tmp_path, pages=3)      # 3 页 200x200 空白页
+    up = _upload(client, tmp_path, pages=3)
     captured = _capture_print(monkeypatch)
 
     r = client.post("/api/prints", json={
@@ -342,11 +361,18 @@ def test_print_page_rotations_per_page(tmp_path, monkeypatch):
     })
     assert r.status_code == 200
     reader = PdfReader(BytesIO(captured[0]))
-    assert [p.rotation for p in reader.pages] == [0, 90, 0]
+    for page in reader.pages:
+        _assert_fixed_a4_page(page)
+    first, second, third = [_content_ctm(page) for page in reader.pages]
+    assert first[0] > 0 and first[3] > 0
+    assert second[0] == pytest.approx(0, abs=1e-6)
+    assert second[3] == pytest.approx(0, abs=1e-6)
+    assert second[1] < 0 and second[2] > 0
+    assert third[0] > 0 and third[3] > 0
 
 
 def test_print_page_rotations_use_original_page_numbers(tmp_path, monkeypatch):
-    """页码语义=原文件页码：page_range 只决定打印哪些页，每页取自身角度。"""
+    """page_range=2-3 时键 3 仍指原文件第 3 页，而非抽取后的第 1 页。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     client = TestClient(app)
     up = _upload(client, tmp_path, pages=3)
@@ -359,7 +385,14 @@ def test_print_page_rotations_use_original_page_numbers(tmp_path, monkeypatch):
     })
     assert r.status_code == 200
     reader = PdfReader(BytesIO(captured[0]))
-    assert [p.rotation for p in reader.pages] == [0, 90]
+    assert len(reader.pages) == 2
+    for page in reader.pages:
+        _assert_fixed_a4_page(page)
+    first, second = [_content_ctm(page) for page in reader.pages]
+    assert first[0] > 0 and first[3] > 0
+    assert second[0] == pytest.approx(0, abs=1e-6)
+    assert second[3] == pytest.approx(0, abs=1e-6)
+    assert second[1] < 0 and second[2] > 0
 
 
 def test_print_page_rotations_invalid_key_400(tmp_path, monkeypatch):
