@@ -72,20 +72,44 @@ def _backfill_sheets(conn: sqlite3.Connection) -> None:
         logger.info("存量记录 sheets 回填完成：%s 行", len(rows))
 
 
+def _backup_before_migration(db_path: Path) -> None:
+    """迁移前用独立连接把存量快照写进 ``<db>.bak``；已存在则不覆盖，保留最初快照。
+
+    独立连接读到的是已提交数据（迁移 DDL 尚未提交），故快照即迁移前状态；
+    不能用持有写锁的迁移连接做 backup，否则 SQLite 会等待自身读锁而死锁。
+    """
+    backup_path = db_path.with_name(db_path.name + ".bak")
+    if backup_path.exists():
+        return
+    with sqlite3.connect(db_path) as src, sqlite3.connect(backup_path) as dst:
+        src.backup(dst)
+    logger.info("迁移前快照已生成：%s", backup_path)
+
+
 def init_db(db_path: Path) -> None:
-    """确保历史库存在（幂等；WAL 模式）；存量库自动补 upload_id / sheets 列，老数据保留。"""
+    """确保历史库存在（幂等；WAL 模式）；存量库自动补 upload_id / sheets 列，老数据保留。
+
+    迁移全程在 BEGIN IMMEDIATE 写事务内：写锁让并发启动串行（避免重复 ALTER），
+    事务让「备份 + 补列 + 回填」原子提交，任一步失败整体回滚；迁移前先落 .bak 快照。
+    """
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(db_path) as conn:
+    with sqlite3.connect(db_path, timeout=30) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute(_SCHEMA)
         cols = [row[1] for row in conn.execute("PRAGMA table_info(jobs)")]
-        if "upload_id" not in cols:
+        need_upload = "upload_id" not in cols
+        need_sheets = "sheets" not in cols
+        if need_upload or need_sheets:
+            _backup_before_migration(db_path)
+        if need_upload:
             conn.execute("ALTER TABLE jobs ADD COLUMN upload_id TEXT")
-        if "sheets" not in cols:
+        if need_sheets:
             conn.execute(
                 "ALTER TABLE jobs ADD COLUMN sheets INTEGER NOT NULL DEFAULT 0"
             )
         _backfill_sheets(conn)
+    # with 块正常退出提交事务，异常退出回滚事务
 
 
 def insert_job(db_path: Path, job: JobCreate) -> int:
