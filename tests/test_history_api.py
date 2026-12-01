@@ -90,20 +90,78 @@ def test_history_api_newest_first(tmp_path, monkeypatch):
     assert [item["filename"] for item in items] == ["late.pdf", "early.pdf"]
 
 
-def test_client_ip_xff():
-    """带 X-Forwarded-For 时取第一个 IP（反代场景）。"""
-    scope = {
-        "type": "http",
-        "headers": [(b"x-forwarded-for", b"10.0.0.9, 1.1.1.1")],
-        "client": ("192.168.1.7", 12345),
-    }
+def _ip_request(
+    headers: list[tuple[bytes, bytes]],
+    client: tuple[str, int] = ("192.168.10.50", 12345),
+) -> Request:
+    """构造带指定转发头与直连地址的 ASGI Request。"""
+    return Request({"type": "http", "headers": headers, "client": client})
+
+
+def test_client_ip_prefers_x_real_ip_set_by_proxy():
+    """nginx 用 $remote_addr 设置的 X-Real-IP 是真实客户端 IP，优先采用。"""
     from app.api.history import get_client_ip
 
-    assert get_client_ip(Request(scope)) == "10.0.0.9"
+    req = _ip_request([
+        (b"x-real-ip", b"192.168.10.233"),
+        (b"x-forwarded-for", b"8.8.8.8, 192.168.10.233"),
+    ])
+    assert get_client_ip(req) == "192.168.10.233"
+
+
+def test_client_ip_xff_takes_rightmost_untrusted_hop():
+    """多级 XFF：从右往左取第一个非可信 IP，而非最左客户端可伪造值。"""
+    from app.api.history import get_client_ip
+
+    req = _ip_request([(b"x-forwarded-for", b"1.1.1.1, 192.168.10.247, 169.254.1.2")])
+    assert get_client_ip(req) == "192.168.10.247"
+
+
+def test_client_ip_ignores_spoofed_first_xff_hop():
+    """客户端伪造 XFF 最左值不生效：取 nginx 追加在右侧的真实地址。"""
+    from app.api.history import get_client_ip
+
+    req = _ip_request([(b"x-forwarded-for", b"6.6.6.6, 192.168.10.240")])
+    assert get_client_ip(req) == "192.168.10.240"
+
+
+def test_client_ip_skips_container_gateway_hop():
+    """XFF 最右是 pasta 网关（链路本地）时跳过，取更左的真实客户端 IP。"""
+    from app.api.history import get_client_ip
+
+    req = _ip_request([(b"x-forwarded-for", b"192.168.10.169, 169.254.1.2")])
+    assert get_client_ip(req) == "192.168.10.169"
+
+
+def test_client_ip_no_forwarded_headers_falls_back_to_direct():
+    """无 X-Real-IP / XFF 时回退直连对端地址。"""
+    from app.api.history import get_client_ip
+
+    req = _ip_request([], client=("192.168.1.7", 12345))
+    assert get_client_ip(req) == "192.168.1.7"
+
+
+def test_client_ip_filters_all_container_gateway_sources():
+    """X-Real-IP、XFF、直连地址全是网关 IP 时拒绝落库，避免记录容器内网 IP。"""
+    from app.api.history import get_client_ip
+
+    req = _ip_request(
+        [(b"x-real-ip", b"169.254.1.2"), (b"x-forwarded-for", b"169.254.1.2")],
+        client=("169.254.1.2", 12345),
+    )
+    assert get_client_ip(req) == ""
+
+
+def test_client_ip_ignores_malformed_forwarded_value():
+    """XFF 中的非 IP 文本不可落库，回退到可信直连地址。"""
+    from app.api.history import get_client_ip
+
+    req = _ip_request([(b"x-forwarded-for", b"not-an-ip")], client=("192.168.1.9", 1234))
+    assert get_client_ip(req) == "192.168.1.9"
 
 
 def test_client_ip_direct():
-    """无转发头时取直连地址（TestClient 的直连 host 为 testclient）。"""
+    """无转发头时保留直连地址（TestClient 的直连 host 为非 IP 文本）。"""
     scope = {"type": "http", "headers": [], "client": ("testclient", 12345)}
     from app.api.history import get_client_ip
 
