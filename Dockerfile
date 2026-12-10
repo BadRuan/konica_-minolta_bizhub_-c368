@@ -45,7 +45,8 @@ COPY app ./app
 # ===== 非 root 运行：uid/gid 1000，HOME 必须可写（LibreOffice 需要）=====
 RUN groupadd --gid 1000 app \
  && useradd --uid 1000 --gid 1000 --create-home --home-dir /home/app --shell /bin/bash app \
- && chown -R app:app /app
+ && mkdir -p /home/app/.cache /home/app/.config \
+ && chown -R app:app /app /home/app
 
 USER app
 
