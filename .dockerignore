@@ -15,5 +15,5 @@ data
 static/vendor
 tests
 docs
-# 授权商业字体独立目录：不入 git、不进镜像构建上下文（默认发布物只含开源 Fandol）
-assets/fonts-licensed
+# 授权商业字体：字体二进制不入 git；构建时把本地 assets/fonts-licensed 注入镜像
+# （公开仓库克隆只有 README/.gitkeep，构建仍成功，Fandol 兜底）

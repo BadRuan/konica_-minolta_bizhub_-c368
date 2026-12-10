@@ -15,6 +15,11 @@ diag_*.py
 *.pem
 *.key
 *.crt
+id_rsa*
+id_ed25519*
+id_ecdsa*
 
-# 授权商业字体独立目录（默认发布物只含开源 Fandol）
-assets/fonts-licensed/
+# 授权商业字体目录：字体二进制不入 git，只允许说明/占位文件入库
+assets/fonts-licensed/*
+!assets/fonts-licensed/.gitkeep
+!assets/fonts-licensed/README.md
