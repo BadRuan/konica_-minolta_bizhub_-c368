@@ -24,6 +24,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY assets/fonts /usr/share/fonts/opentype/fandol
 # 原版公文字体（单位授权、仅本地注入，不入 git；公开仓库为空目录时自动跳过）
 COPY assets/fonts-licensed /usr/share/fonts/truetype/licensed
+# 单位字体在宿主上可能是 0400；COPY 会原样保留模式，运行用户 app(uid1000) 将无法
+# 打开字形，LibreOffice 会静默丢字（PDF 无 /Font、文本为空）。在镜像内统一为 o+r，
+# 保证换机/克隆后仍可读；只改权限，不改字体二进制。
+RUN chmod -R a+rX /usr/share/fonts/truetype/licensed
 COPY assets/fontconfig /etc/fonts/conf.d
 RUN fc-cache -f
 

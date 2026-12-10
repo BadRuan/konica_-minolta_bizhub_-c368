@@ -104,11 +104,16 @@ export PATH="$HOME/.local/bin:$PATH"   # uv 不在默认 PATH，每条命令都�
 uv sync                                 # 安装依赖
 uv run pytest -v                        # 全量测试
 
+# 字体落字测试（需 podman；先构建专用镜像）
+podman build -t localhost/print_server_backend:fonttest .
+FONT_PDF_E2E=1 FONT_TEST_IMAGE=localhost/print_server_backend:fonttest \
+  uv run pytest -q tests/test_licensed_fonts.py tests/test_font_pdf_semantics.py
+
 # 本地运行：默认 DATA_DIR=/data 只在容器内可写，本地必须改
 DATA_DIR=/tmp/lan-print uv run uvicorn app.main:app --port 8088
 ```
 
-测试 skip 仅出现在两类场景：本机无 `soffice`（转换分支）、打印机不可达（状态只读用例）。
+测试 skip 仅出现在三类场景：本机无 `soffice`（转换分支）、打印机不可达（状态只读用例）、未设 `FONT_PDF_E2E=1`/`FONT_TEST_IMAGE`（17 字族真实落字用例）。CI 若要覆盖字体，必须显式构建镜像并打开这两个门控，否则这部分是 skip 而不是通过。
 
 ## 已知限制
 
