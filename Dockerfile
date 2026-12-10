@@ -22,6 +22,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # ===== 内置 Fandol 0.4（GPLv3+FE）+ 公文族名别名 =====
 # 字体随仓库内置并钉死 SHA256，构建期不依赖 CTAN 在线可用性
 COPY assets/fonts /usr/share/fonts/opentype/fandol
+# 原版公文字体（单位授权、仅本地注入，不入 git；公开仓库为空目录时自动跳过）
+COPY assets/fonts-licensed /usr/share/fonts/truetype/licensed
 COPY assets/fontconfig /etc/fonts/conf.d
 RUN fc-cache -f
 

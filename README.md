@@ -5,7 +5,7 @@
 ## 功能清单
 
 - 拖拽/选择上传：PDF、PNG/JPG/GIF、DOC/DOCX、XLS/XLSX（默认上限 100 MB）
-- 服务端转换：PDF 直通；doc/xls 等经 LibreOffice 转 PDF（内置 Fandol 0.4 + fontconfig 别名，Word 公文字体不再回退 DejaVu）
+- 服务端转换：PDF 直通；doc/xls 等经 LibreOffice 转 PDF（内置 Fandol 0.4 兜底 + fontconfig 别名；本地提供授权原版公文字体时优先使用原版，Word 公文字体不再回退 DejaVu）
 - 前端 pdf.js 预览：按页面范围过滤渲染，打印前可核对
 - 打印设置：份数（默认 1）、单双面（单面 / 双面-长边 / 双面-短边）、纸张（A4 / A3）、页面范围（空 = 全部）、缩放（scale_percent，10–400%，默认 100，服务端 pypdf 缩放后提交）
 - 页面尺寸归一：提交前自动把 PDF 页面归一到所选纸张的精确尺寸（页面尺寸与纸张不匹配时 bizhub C368 会把作业置为 stopped），内容等比适配并居中
@@ -62,8 +62,9 @@ curl -s localhost:8088/api/printer/status
 ### 中文字体（Fandol 0.4）与容器加固
 
 - **字体资产**：`assets/fonts/` 内置 Fandol 0.4 的 6 个 OTF（FandolFang/Song/Song-Bold/Kai/Hei/Hei-Bold）+ `COPYING` + `README` + `SHA256SUMS`；构建期 `COPY` 到镜像 `/usr/share/fonts/opentype/fandol` 并 `fc-cache -f`，不依赖 CTAN 在线可用性。许可为 **GPL v3 + GPL Font Exception**，可随镜像分发，`COPYING` 必须保留。
-- **等价映射**：`assets/fontconfig/99-zh-cn-office-fonts.conf` 安装到 `/etc/fonts/conf.d/`，覆盖 29 个公文族名——仿宋系 → `FandolFang`，宋/小标宋系 → `FandolSong`，楷体系 → `FandolKai`，黑体系 → `FandolHei`，微软雅黑/等线系 → `Noto Sans CJK SC`。完整别名表见 [设计规格 4 节](docs/superpowers/specs/2026-12-10-打印字体补充-design.md)。
-- **保真度**：Fandol 是**开源等价替代，不是方正/微软原版**；字形有细微差异，`方正小标宋简体` 实际可能选 FandolSong Regular（标题偏细）。若单位持有授权原版字体，不要把商业字体提交进 git；放到独立目录（如 `assets/fonts-licensed/`，已在 `.gitignore`/`.dockerignore` 排除）或构建时挂载，再按设计规格 3.4 修改别名目标并重建镜像。
+- **原版字体优先（v1.10）**：单位授权的原版公文字体放在 `assets/fonts-licensed/`（`仿宋_GB2312`、`方正小标宋`、`simsun/simhei/simkai`、`msyh` 等）。字体二进制被 `.gitignore` 排除，**不进 Git**；但 `.dockerignore` 不排除该目录，本地构建时 `COPY` 到 `/usr/share/fonts/truetype/licensed`，fontconfig 优先匹配原版 family，缺失时才回落到 Fandol/Noto。公开仓库克隆只有 README/.gitkeep，构建仍成功（Fandol 兜底）。
+- **等价映射**：`assets/fontconfig/99-zh-cn-office-fonts.conf` 安装到 `/etc/fonts/conf.d/`，覆盖 29 个公文族名——仿宋系 → `FandolFang`，宋/小标宋系 → `FandolSong`，楷体系 → `FandolKai`，黑体系 → `FandolHei`，微软雅黑/等线系 → `Noto Sans CJK SC`；原版字体存在时各系第一条 prefer 改为原版 family。完整别名表见 [设计规格 4 节](docs/superpowers/specs/2026-12-10-打印字体补充-design.md)。
+- **保真度与分发**：Fandol 是**开源等价替代，不是方正/微软原版**；字形有细微差异。拿到授权原版后，PDF 会内嵌原版字体（实测 sample1/sample2 的仿宋/小标宋/宋体/黑体/楷体均为原版）。含商业字体的镜像**只能内网使用，禁止推送到公网 registry**；换机器部署时把字体文件放回 `assets/fonts-licensed/` 再 `BUILDAH_FORMAT=docker podman-compose build backend`。
 - **加固**：backend `FROM python:3.13-slim@sha256:...`（digest 钉死）、uid/gid 1000 的 `app` 用户 + `USER app`、`HEALTHCHECK` 每 30s 请求 `http://127.0.0.1:8088/api/health`；frontend 为 `nginx-unprivileged`（`USER 101`，监听 8080，compose 对外 `8088:8080`）。运行期不需要 root，LibreOffice 的 `HOME=/home/app` 可写。
 
 ### 环境变量（容器内用 `-e` 追加，字段名即环境变量名，env 前缀为空）
