@@ -1,4 +1,8 @@
 # 构建上下文排除：只把运行所需文件放进镜像
+.env
+.env.*
+*.pem
+*.key
 .venv
 .git
 .codegraph
