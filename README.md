@@ -5,7 +5,7 @@
 ## 功能清单
 
 - 拖拽/选择上传：PDF、PNG/JPG/GIF、DOC/DOCX、XLS/XLSX（默认上限 100 MB）
-- 服务端转换：PDF 直通；doc/xls 等经 LibreOffice 转 PDF（带 CJK 字体）
+- 服务端转换：PDF 直通；doc/xls 等经 LibreOffice 转 PDF（内置 Fandol 0.4 + fontconfig 别名，Word 公文字体不再回退 DejaVu）
 - 前端 pdf.js 预览：按页面范围过滤渲染，打印前可核对
 - 打印设置：份数（默认 1）、单双面（单面 / 双面-长边 / 双面-短边）、纸张（A4 / A3）、页面范围（空 = 全部）、缩放（scale_percent，10–400%，默认 100，服务端 pypdf 缩放后提交）
 - 页面尺寸归一：提交前自动把 PDF 页面归一到所选纸张的精确尺寸（页面尺寸与纸张不匹配时 bizhub C368 会把作业置为 stopped），内容等比适配并居中
@@ -47,6 +47,7 @@ backend 内部处理：
 cd <工作区根>   # 即 print_server_vue 所在目录
 ln -s KONICA_MINOLTA_bizhub_C368/docker-compose.yml docker-compose.yml   # 首次使用
 mkdir -p /home/ruanfumin/docker/print_server   # 卷：SQLite + 上传暂存
+BUILDAH_FORMAT=docker podman-compose build      # podman 默认 OCI 会丢弃 HEALTHCHECK，用 docker 格式构建
 podman-compose up -d
 
 # 2. 只读验证
@@ -55,6 +56,15 @@ curl -s localhost:8088/api/printer/status
 ```
 
 浏览器访问 `http://<服务器IP>:8088/`（单入口，由 nginx 提供 SPA 并把 `/api/*`、`/docs` 等反代到 backend）。
+
+> **首次从旧 pod 迁移**：编排改为 `x-podman.in_pod: false` 且 backend 用 `userns_mode: keep-id`（keep-id 与 pod 共享 user namespace 不能共存）。若现有 `pod_print_server` pod 仍在运行，需先 `podman-compose down` 确认 pod 消失，再 `podman-compose up -d --force-recreate`。数据卷目录不受影响，步骤与回滚见 [部署说明](docs/superpowers/部署说明.md)。
+
+### 中文字体（Fandol 0.4）与容器加固
+
+- **字体资产**：`assets/fonts/` 内置 Fandol 0.4 的 6 个 OTF（FandolFang/Song/Song-Bold/Kai/Hei/Hei-Bold）+ `COPYING` + `README` + `SHA256SUMS`；构建期 `COPY` 到镜像 `/usr/share/fonts/opentype/fandol` 并 `fc-cache -f`，不依赖 CTAN 在线可用性。许可为 **GPL v3 + GPL Font Exception**，可随镜像分发，`COPYING` 必须保留。
+- **等价映射**：`assets/fontconfig/99-zh-cn-office-fonts.conf` 安装到 `/etc/fonts/conf.d/`，覆盖 29 个公文族名——仿宋系 → `FandolFang`，宋/小标宋系 → `FandolSong`，楷体系 → `FandolKai`，黑体系 → `FandolHei`，微软雅黑/等线系 → `Noto Sans CJK SC`。完整别名表见 [设计规格 4 节](docs/superpowers/specs/2026-12-10-打印字体补充-design.md)。
+- **保真度**：Fandol 是**开源等价替代，不是方正/微软原版**；字形有细微差异，`方正小标宋简体` 实际可能选 FandolSong Regular（标题偏细）。若单位持有授权原版字体，不要把商业字体提交进 git；放到独立目录（如 `assets/fonts-licensed/`，已在 `.gitignore`/`.dockerignore` 排除）或构建时挂载，再按设计规格 3.4 修改别名目标并重建镜像。
+- **加固**：backend `FROM python:3.13-slim@sha256:...`（digest 钉死）、uid/gid 1000 的 `app` 用户 + `USER app`、`HEALTHCHECK` 每 30s 请求 `http://127.0.0.1:8088/api/health`；frontend 为 `nginx-unprivileged`（`USER 101`，监听 8080，compose 对外 `8088:8080`）。运行期不需要 root，LibreOffice 的 `HOME=/home/app` 可写。
 
 ### 环境变量（容器内用 `-e` 追加，字段名即环境变量名，env 前缀为空）
 
