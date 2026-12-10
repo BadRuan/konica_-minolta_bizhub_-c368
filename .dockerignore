@@ -1,6 +1,7 @@
 # 构建上下文排除：只把运行所需文件放进镜像
 .venv
 .git
+.codegraph
 .superpowers
 .pytest_cache
 __pycache__
@@ -10,3 +11,5 @@ data
 static/vendor
 tests
 docs
+# 授权商业字体独立目录：不入 git、不进镜像构建上下文（默认发布物只含开源 Fandol）
+assets/fonts-licensed
