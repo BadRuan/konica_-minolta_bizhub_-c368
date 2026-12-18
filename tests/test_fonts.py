@@ -21,7 +21,9 @@ ASSETS = REPO_ROOT / "assets"
 ASSETS_FONTS = ASSETS / "fonts"
 FONTCONF = ASSETS / "fontconfig" / "99-zh-cn-office-fonts.conf"
 BACKEND_DOCKERFILE = REPO_ROOT / "Dockerfile"
-COMPOSE = REPO_ROOT / "docker-compose.yml"
+# 后端仓库已不再维护可独立启动的 docker-compose.yml；真实入口在工作区根聚合编排。
+# 本文件是根聚合编排中 backend 服务的接入样例（只读），漂移检查见部署说明。
+COMPOSE = REPO_ROOT / "docker-compose.yml.example"
 
 # 前端仓库与本仓库同级；可用环境变量覆盖（绝对路径或相对当前目录）。
 FRONTEND_ROOT = Path(

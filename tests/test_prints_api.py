@@ -445,3 +445,105 @@ def test_prints_test_ignores_page_rotations(tmp_path, monkeypatch):
     assert r.status_code == 200
     reader = PdfReader(BytesIO(captured[0]))
     assert [p.rotation for p in reader.pages] == [0]
+
+
+# —— IPP 失败 → 新 IP 重试一次 → LPR（2026-12-18，只增用例，既有断言未改）——
+
+from app.services.discovery import PrinterLocation  # noqa: E402  （追加导入）
+
+_TARGET_MAC = "00:20:6b:b6:78:54"
+
+
+def _hit_location() -> PrinterLocation:
+    return PrinterLocation(
+        ip="10.0.0.9",
+        mac=_TARGET_MAC,
+        source="snmp",
+        discovered_at="2026-12-18T12:00:00+08:00",
+        last_scan_at="2026-12-18T12:00:00+08:00",
+        last_scan_ok=True,
+        last_scan_error=None,
+    )
+
+
+class _IpChangeDiscovery:
+    """打印失败触发 refresh 后 IP 从配置地址变为发现地址。"""
+
+    def __init__(self) -> None:
+        self.refresh_calls = 0
+
+    def ipp_uri(self) -> str:
+        return (
+            f"ipp://{_hit_location().ip}:631"
+            if self.refresh_calls
+            else settings.printer_uri
+        )
+
+    def lpr_host(self) -> str:
+        return _hit_location().ip if self.refresh_calls else settings.lpr_host
+
+    def refresh(self) -> PrinterLocation:
+        self.refresh_calls += 1
+        return _hit_location()
+
+
+def test_ipp_failure_retries_with_new_ip_before_lpr(tmp_path, monkeypatch):
+    """IPP 失败 + 发现新 IP → 用新 IP 重试一次并成功，不降级 LPR。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path)
+    attempts: list[str] = []
+
+    def _fake_print(self, pdf_bytes, *a, **k):
+        attempts.append(self.uri)
+        if len(attempts) == 1:
+            raise IppError("首次被拒")
+        return 42
+
+    monkeypatch.setattr(IppClient, "print_job", _fake_print)
+    service = _IpChangeDiscovery()
+    monkeypatch.setattr("app.api.prints.get_discovery", lambda: service)
+    lpr_calls: list[tuple] = []
+    monkeypatch.setattr(
+        "app.services.lpr_client.submit", lambda *args: lpr_calls.append(args)
+    )
+
+    r = client.post("/api/prints", json={"upload_id": up["upload_id"]})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "submitted"
+    assert body["job_id"] == 42
+    assert attempts == ["ipp://192.168.10.86:631", "ipp://10.0.0.9:631"]
+    assert lpr_calls == []
+
+
+def test_ipp_retry_still_failing_falls_back_to_lpr(tmp_path, monkeypatch):
+    """新 IP 重试仍失败 → 只降级一次 LPR，并记 submitted（历史语义不变）。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path)
+    attempts: list[str] = []
+
+    def _always_fail(self, pdf_bytes, *a, **k):
+        attempts.append(self.uri)
+        raise IppError("打印机拒绝")
+
+    monkeypatch.setattr(IppClient, "print_job", _always_fail)
+    service = _IpChangeDiscovery()
+    monkeypatch.setattr("app.api.prints.get_discovery", lambda: service)
+    lpr_calls: list[tuple] = []
+
+    def _fake_lpr(host, port, pdf_bytes, job_name):
+        lpr_calls.append((host, port, job_name))
+
+    monkeypatch.setattr("app.services.lpr_client.submit", _fake_lpr)
+
+    r = client.post("/api/prints", json={"upload_id": up["upload_id"]})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "submitted"
+    assert len(attempts) == 2
+    assert len(lpr_calls) == 1
+    assert lpr_calls[0][0] == "10.0.0.9"
+    items = client.get("/api/history").json()["items"]
+    assert items[0]["status"] == "submitted"

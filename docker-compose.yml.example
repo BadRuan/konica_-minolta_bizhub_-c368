@@ -1,0 +1,55 @@
+# =============================================================================
+# 只读接入样例（不是可独立启动的编排入口）
+# =============================================================================
+# 真实部署入口在工作区根目录的聚合 docker-compose.yml（真实文件，非软链接）。
+# 根目录不是 Git 仓库，因此把「后端如何接入聚合编排」的样例保留在本仓库，
+# 便于换机克隆后核对根编排是否漂移（diff 方法见 docs/superpowers/部署说明.md）。
+#
+# 从工作区根执行：
+#   cd /path/to/print_server          # 含 KONICA_MINOLTA_bizhub_C368 / print_server_vue
+#   cp .env.example .env              # 按需填写 PRINTER_MAC 等
+#   BUILDAH_FORMAT=docker podman-compose build
+#   podman-compose up -d
+#
+# 示例占位值说明：本文件只保留结构与键名；下方 PRINTER_URI / PRINTER_MAC 的默认值
+# 是现网示例占位值（非生产凭据），真实取值由根 .env 注入，secrets 不写进任何 Compose 明文。
+name: print_server
+x-podman:
+  in_pod: false
+services:
+  backend:
+    build:
+      context: ./KONICA_MINOLTA_bizhub_C368
+    userns_mode: keep-id
+    ports:
+      - "8089:8088"
+    volumes:
+      - ${PRINT_SERVER_DATA:-/srv/print_server}:/data
+    environment:
+      PRINTER_URI: ${PRINTER_URI:-ipp://192.168.10.86:631}
+      PRINTER_MAC: ${PRINTER_MAC:-00:20:6b:b6:78:54}
+      PRINTER_SCAN_ENABLED: ${PRINTER_SCAN_ENABLED:-true}
+      PRINTER_SCAN_SUBNET: ${PRINTER_SCAN_SUBNET:-auto}
+      PRINTER_SCAN_PORT: ${PRINTER_SCAN_PORT:-631}
+      PRINTER_SCAN_TIMEOUT: ${PRINTER_SCAN_TIMEOUT:-0.35}
+      PRINTER_SCAN_CONCURRENCY: ${PRINTER_SCAN_CONCURRENCY:-128}
+      PRINTER_SCAN_INTERVAL: ${PRINTER_SCAN_INTERVAL:-300}
+      PRINTER_SNMP_COMMUNITY: ${PRINTER_SNMP_COMMUNITY:-public}
+      PRINTER_SNMP_TIMEOUT: ${PRINTER_SNMP_TIMEOUT:-0.5}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8088/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./print_server_vue
+    network_mode: pasta
+    ports:
+      - "8088:8080"
+    depends_on:
+      - backend
+    restart: unless-stopped

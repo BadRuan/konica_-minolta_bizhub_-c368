@@ -60,3 +60,167 @@ def test_status_real_printer_readonly():
         pytest.skip(f"打印机不可达：{exc}")
     status = parse_status(attrs)
     assert status.state in {"idle", "processing", "stopped", "unknown"}
+
+
+# —— 打印机 MAC 发现接入（2026-12-18，只增用例，既有断言未改）——
+
+from app.services.discovery import PrinterLocation  # noqa: E402  （追加导入）
+
+_TARGET_MAC = "00:20:6b:b6:78:54"
+
+
+def _location(ip: str = "10.0.0.9") -> PrinterLocation:
+    return PrinterLocation(
+        ip=ip,
+        mac=_TARGET_MAC,
+        source="snmp",
+        discovered_at="2026-12-18T12:00:00+08:00",
+        last_scan_at="2026-12-18T12:00:00+08:00",
+        last_scan_ok=True,
+        last_scan_error=None,
+    )
+
+
+def _summary(location: PrinterLocation) -> dict[str, object]:
+    return {
+        "ip": location.ip,
+        "mac": location.mac,
+        "source": location.source,
+        "discovered_at": location.discovered_at,
+        "last_scan_at": location.last_scan_at,
+        "last_scan_ok": location.last_scan_ok,
+        "last_scan_error": location.last_scan_error,
+    }
+
+
+class _ReadyDiscovery:
+    """已有发现结果：在线响应携带 printer_ip / printer_mac / discovery。"""
+
+    def __init__(self, location: PrinterLocation) -> None:
+        self.location = location
+
+    def ipp_uri(self) -> str:
+        return f"ipp://{self.location.ip}:631"
+
+    def lpr_host(self) -> str:
+        return self.location.ip
+
+    def refresh(self) -> PrinterLocation:
+        return self.location
+
+    def printer_ip(self) -> str:
+        return self.location.ip
+
+    def printer_mac(self) -> str:
+        return self.location.mac
+
+    def summary(self) -> dict[str, object]:
+        return _summary(self.location)
+
+
+class _RefreshingDiscovery:
+    """首次查询离线：refresh 后才拿到新 IP，重试仍失败，返回最后已知位置。"""
+
+    def __init__(self, location: PrinterLocation) -> None:
+        self.location = location
+        self.refresh_calls = 0
+
+    def ipp_uri(self) -> str:
+        return (
+            f"ipp://{self.location.ip}:631"
+            if self.refresh_calls
+            else settings.printer_uri
+        )
+
+    def lpr_host(self) -> str:
+        return self.location.ip
+
+    def refresh(self) -> PrinterLocation:
+        self.refresh_calls += 1
+        return self.location
+
+    def printer_ip(self) -> str:
+        return self.location.ip if self.refresh_calls else "192.168.10.86"
+
+    def printer_mac(self) -> str:
+        return self.location.mac
+
+    def summary(self) -> dict[str, object] | None:
+        return _summary(self.location) if self.refresh_calls else None
+
+
+def test_status_online_includes_discovery_fields(monkeypatch):
+    """在线响应追加 printer_ip/printer_mac/discovery，旧字段全部保留。"""
+    monkeypatch.setattr(
+        "app.api.printer.get_discovery", lambda: _ReadyDiscovery(_location())
+    )
+    monkeypatch.setattr(IppClient, "get_attributes", lambda self: _ATTRS)
+    r = TestClient(app).get("/api/printer/status")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["online"] is True
+    assert body["name"] == "bizhub C368"
+    assert body["state"] == "idle"
+    assert body["printer_ip"] == "10.0.0.9"
+    assert body["printer_mac"] == _TARGET_MAC
+    assert body["discovery"]["ip"] == "10.0.0.9"
+    assert body["discovery"]["source"] == "snmp"
+    assert body["discovery"]["last_scan_ok"] is True
+    assert body["checked_at"]
+
+
+def test_status_offline_refreshes_and_returns_last_known(monkeypatch):
+    """离线触发一次 refresh，返回最后已知 IP/MAC/discovery，仍为 HTTP 200。"""
+    service = _RefreshingDiscovery(_location())
+
+    def _boom(self):
+        raise OSError("网络不可达")
+
+    monkeypatch.setattr("app.api.printer.get_discovery", lambda: service)
+    monkeypatch.setattr(IppClient, "get_attributes", _boom)
+    r = TestClient(app).get("/api/printer/status")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["online"] is False
+    assert body["error"]
+    assert service.refresh_calls == 1
+    assert body["printer_ip"] == "10.0.0.9"
+    assert body["printer_mac"] == _TARGET_MAC
+    assert body["discovery"]["ip"] == "10.0.0.9"
+    assert body["checked_at"]
+
+
+def test_status_refresh_error_does_not_500(monkeypatch):
+    """发现刷新抛错只记录日志，不把离线状态查询变成 500。"""
+
+    class _BrokenDiscovery:
+        def ipp_uri(self) -> str:
+            return settings.printer_uri
+
+        def lpr_host(self) -> str:
+            return settings.lpr_host
+
+        def refresh(self) -> None:
+            raise RuntimeError("扫描器崩溃")
+
+        def printer_ip(self) -> str:
+            return "192.168.10.86"
+
+        def printer_mac(self) -> str:
+            return _TARGET_MAC
+
+        def summary(self) -> None:
+            return None
+
+    def _boom(self):
+        raise OSError("网络不可达")
+
+    monkeypatch.setattr("app.api.printer.get_discovery", lambda: _BrokenDiscovery())
+    monkeypatch.setattr(IppClient, "get_attributes", _boom)
+    r = TestClient(app).get("/api/printer/status")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["online"] is False
+    assert body["error"]
+    assert body["printer_ip"] == "192.168.10.86"
+    assert body["discovery"] is None
