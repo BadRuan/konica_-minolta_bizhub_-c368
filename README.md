@@ -11,7 +11,8 @@
 - 页面尺寸归一：提交前自动把 PDF 页面归一到所选纸张的精确尺寸（页面尺寸与纸张不匹配时 bizhub C368 会把作业置为 stopped），内容等比适配并居中
 - IPP Print-Job 提交：Job Template 属性（份数/双面/纸张）按 RFC 8011 编入 0x02 属性组
 - LPR 兜底：IPP 被拒/不可达时自动改走 LPR，结果记入历史
-- 打印机状态：只读 Get-Printer-Attributes，在线/离线、状态与支持介质
+- 打印机状态：只读 Get-Printer-Attributes，在线/离线、状态与支持介质；新增 `printer_ip/printer_mac/discovery` 字段（发现来源 `snmp`/`ipp-dns-sd`/静态回退）
+- 按 MAC 定位与自动发现：锁定 bizhub C368 的 MAC，断电重启 IP 漂移后自动扫描局域网（SNMP 精确匹配优先，IPP 名称后缀兜底），新 IP 自动用于 IPP/LPR；结果缓存到 `DATA_DIR/printer_location.json`
 - 打印历史：SQLite 持久化（文件名、来源 IP、打印机、份数、单双面、纸张、页码范围、时间、状态），以上传文件为单位——上传成功即记「未打印」，同一文件再次打印刷新同一条记录，不会漏记
 - 历史查询：按文件名关键字、状态（未打印/已提交/失败）、日期范围筛选，支持分页并返回总条数
 - 运行统计：`GET /api/stats` 返回累计打印次数与用纸张数（仅统计已提交）及累计服务设备数（不同来源 IP 数，含未打印记录），`since: 2026-11-26`；存量记录自动回填
@@ -36,23 +37,23 @@ backend 内部处理：
    GET  /api/history ────────► SQLite（/data/print_server.db）
 ```
 
-本仓库只包含 API 后端与部署编排（`docker-compose.yml`、`docs/`）；前端（Vue 3 + Vite）在 `print_server_vue` 仓库。架构与 API 契约见设计文档 [docs/superpowers/specs/2026-11-29-前后端分离设计.md](docs/superpowers/specs/2026-11-29-前后端分离设计.md)。
+本仓库只包含 API 后端与部署接入样例（`docker-compose.yml.example`、`docs/`）；前端（Vue 3 + Vite）在 `print_server_vue` 仓库。真实部署入口是**工作区根目录**的聚合 `docker-compose.yml`（真实文件，非软链接；根目录不在 Git 中，换机后按样例重建）。架构与 API 契约见设计文档 [docs/superpowers/specs/2026-11-29-前后端分离设计.md](docs/superpowers/specs/2026-11-29-前后端分离设计.md)。
 
 ## 部署（podman-compose）
 
-前后端双容器由本仓库的 `docker-compose.yml` 编排（`backend` = 本仓库镜像，`frontend` = `print_server_vue` 镜像，nginx 对外 8088 并反代 API），使用时软链接到工作区根执行：
+前后端双容器由**工作区根目录**的聚合 `docker-compose.yml` 编排（`backend` = 本仓库镜像，`frontend` = `print_server_vue` 镜像，nginx 对外 8088 并反代 API）。该文件是真实文件（不再是软链接），且根目录不在任何 Git 仓库中；本仓库的 `docker-compose.yml.example` 是 backend 服务接入样例，用于核对漂移。
 
 ```bash
 # 1. 起两个容器（backend 构建含 LibreOffice、CJK 字体；frontend 为 nginx SPA + 反代）
-cd <工作区根>   # 即 print_server_vue 所在目录
-ln -s KONICA_MINOLTA_bizhub_C368/docker-compose.yml docker-compose.yml   # 首次使用
-mkdir -p /home/ruanfumin/docker/print_server   # 卷：SQLite + 上传暂存
-BUILDAH_FORMAT=docker podman-compose build      # podman 默认 OCI 会丢弃 HEALTHCHECK，用 docker 格式构建
+cd <工作区根>   # 即 KONICA_MINOLTA_bizhub_C368 与 print_server_vue 所在目录
+cp .env.example .env                          # 按需填写 PRINTER_MAC 等（.env 不入库/不入镜像）
+mkdir -p /home/ruanfumin/docker/print_server  # 卷：SQLite + 上传暂存
+BUILDAH_FORMAT=docker podman-compose build    # podman 默认 OCI 会丢弃 HEALTHCHECK，用 docker 格式构建
 podman-compose up -d
 
 # 2. 只读验证
 curl -s localhost:8088/api/health
-curl -s localhost:8088/api/printer/status
+curl -s localhost:8088/api/printer/status    # 含 printer_ip/printer_mac/discovery
 ```
 
 浏览器访问 `http://<服务器IP>:8088/`（单入口，由 nginx 提供 SPA 并把 `/api/*`、`/docs` 等反代到 backend）。
@@ -76,6 +77,15 @@ curl -s localhost:8088/api/printer/status
 | `LPR_HOST` | `192.168.10.86` | LPR 兜底主机 |
 | `LPR_PORT` | `515` | LPR 兜底端口 |
 | `LPR_QUEUE` | `lp` | LPR 队列名，须与打印机实际队列一致 |
+| `PRINTER_MAC` | `00:20:6b:b6:78:54` | 按 MAC 锁定目标打印机；断电重启 IP 漂移后自动发现（仅这一个 MAC，不猜测同型号其他机器） |
+| `PRINTER_SCAN_ENABLED` | `true` | 启用启动扫描与周期巡检；`false` 时只用静态 `PRINTER_URI`/`LPR_HOST` |
+| `PRINTER_SCAN_SUBNET` | `auto` | `auto`=按缓存 IP→静态 IP 推导 /24；也可显式 `192.168.10.0/24`（地址数上限 1024） |
+| `PRINTER_SCAN_PORT` | `631` | 扫描探测端口（IPP） |
+| `PRINTER_SCAN_TIMEOUT` | `0.35` | 单地址 TCP 连接超时（秒） |
+| `PRINTER_SCAN_CONCURRENCY` | `128` | 扫描并发上限 |
+| `PRINTER_SCAN_INTERVAL` | `300` | 周期巡检间隔（秒，下限 60） |
+| `PRINTER_SNMP_COMMUNITY` | `public` | SNMPv2c community（只读 ifPhysAddress；打印机关闭 SNMP 时退化为 IPP 名称后缀匹配） |
+| `PRINTER_SNMP_TIMEOUT` | `0.5` | SNMP 请求超时（秒） |
 | `DATA_DIR` | `/data` | 数据目录（SQLite + 上传暂存），即卷映射目标 |
 | `CONVERT_TIMEOUT` | `120` | LibreOffice 转换单文件超时（秒） |
 | `MAX_UPLOAD_MB` | `100` | 单文件上传大小上限（MB） |
@@ -115,9 +125,20 @@ DATA_DIR=/tmp/lan-print uv run uvicorn app.main:app --port 8088
 
 测试 skip 仅出现在三类场景：本机无 `soffice`（转换分支）、打印机不可达（状态只读用例）、未设 `FONT_PDF_E2E=1`/`FONT_TEST_IMAGE`（17 字族真实落字用例）。CI 若要覆盖字体，必须显式构建镜像并打开这两个门控，否则这部分是 skip 而不是通过。
 
+**并发启动的 SQLite 写锁有限重试（既有偏差说明）**：`app/repository/jobs.py` 的 `init_db` 捕获 `database is locked` 时最多重试 4 次（0.05s 起线性退避），非 locked 的 `OperationalError` 立即抛出、不吞异常。保留理由：并发启动的测试与容器重启场景可见锁竞争，根因是 `BEGIN IMMEDIATE` 事务升级死锁检测不走 `busy_timeout`；迁移整体回滚可安全重入，且重试次数有上限。该偏差以独立审查结论为准（t5/t14），未改动任何测试断言。
+
+**前端状态页 e2e（本机/CI 验收口径）**：测试在 `../print_server_vue`，必须带 `CI=true` 跑（Playwright 会隐藏浏览器窗口，避免无 X server 时报错；有 Xvfb 时也可 `xvfb-run -a npx playwright test`）：
+
+```bash
+cd ../print_server_vue && CI=true npx playwright test e2e/printer-status.spec.ts --project=chromium
+```
+
 ## 已知限制
 
 - **无任何认证/鉴权**：仅建议在可信局域网使用
+- **发现能力依赖打印机开放端口**：优先 SNMPv2c（UDP 161）读 `ifPhysAddress` 精确匹配 MAC；打印机禁用 SNMP 时退化为 IPP `printer-dns-sd-name` 的 MAC 后缀匹配（需能连 631）。若扫描到多台后缀相同的设备，按“歧义”拒绝更新并保留上次已知位置，不会随便挑一台。
+- **扫描流量**：启动阶段按 10/30/60 秒退避扫描，之后按 `PRINTER_SCAN_INTERVAL`（默认 5 分钟）巡检，只扫描配置网段与 631 端口、地址上限 1024；纯内网只读，不打印、不改打印机设置。
+- **根目录聚合编排不在 Git 中**：工作区根不是 Git 仓库，`docker-compose.yml`、`.env`、`.env.example` 需换机后按本仓库 `docker-compose.yml.example` 重建；漂移检查见 [部署说明](docs/superpowers/部署说明.md)。
 - **暂存文件保留 30 天**：`/data/uploads/` 下原件与转换结果保留 30 天后由服务自动清理（转换失败的半成品当场清理）
 - **LPR 兜底不携带打印参数**：降级 LPR 时副本数/双面/纸张按打印机默认出（IPP 才带 Job Template 属性）
 - **LPR 队列名须匹配**：默认 `lp`，与打印机不符时兜底会失败（`LPR_QUEUE` 覆盖）
