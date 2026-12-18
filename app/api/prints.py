@@ -1,8 +1,11 @@
 # app/api/prints.py
 """打印提交 API：页面范围预检 → 抽页 → IPP Print-Job → 降级 LPR → 写历史。"""
 
+from __future__ import annotations
+
 import logging
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Request
 
@@ -12,7 +15,12 @@ from app.config import settings
 from app.models import BusinessError, JobCreate, PrintRequest, TestPageRequest
 from app.repository.jobs import default_db_path, insert_job, update_job_for_print
 from app.services import lpr_client
+from app.services.discovery import get_discovery
 from app.services.ipp_client import IppClient, IppError
+
+if TYPE_CHECKING:
+    from app.services.discovery import PrinterDiscovery
+
 from app.testpage import generate_test_pdf
 from app.services.pdf_utils import (
     PageRangeError,
@@ -146,6 +154,25 @@ def create_test_print(payload: TestPageRequest, request: Request) -> dict[str, o
     )
 
 
+def _print_via_ipp(
+    ipp_uri: str, pdf_bytes: bytes, filename: str,
+    copies: int, sides: str, media: str,
+) -> int:
+    return IppClient(ipp_uri).print_job(
+        pdf_bytes, filename, copies=copies, sides=sides, media=media,
+    )
+
+
+def _rediscover_uri(discovery: PrinterDiscovery) -> str | None:
+    """IPP 失败后强制重新发现；失败只记日志，由调用方决定后续动作。"""
+    try:
+        discovery.refresh()
+    except Exception as exc:      # noqa: BLE001 —— 发现失败不能阻断打印主流程
+        logger.warning("打印失败后重新发现打印机失败：%s", exc)
+        return None
+    return discovery.ipp_uri()
+
+
 def _submit_and_record(
     request: Request,
     pdf_bytes: bytes,
@@ -165,16 +192,28 @@ def _submit_and_record(
     为 None（打印测试页）时每次新增一行。
     """
     status, ipp_job_id, detail = "submitted", None, None
+    discovery = get_discovery()
+    ipp_uri = discovery.ipp_uri()
+    ipp_exc: IppError | None = None
     try:
-        ipp_job_id = IppClient(settings.printer_uri).print_job(
-            pdf_bytes, filename,
-            copies=copies, sides=sides, media=media,
-        )
-    except IppError as ipp_exc:
-        logger.warning("IPP 提交失败，降级 LPR：%s", ipp_exc)
+        ipp_job_id = _print_via_ipp(ipp_uri, pdf_bytes, filename, copies, sides, media)
+    except IppError as exc:
+        ipp_exc = exc
+        logger.warning("IPP 提交失败，尝试重新发现打印机：%s", exc)
+        new_uri = _rediscover_uri(discovery)
+        if new_uri and new_uri != ipp_uri:
+            try:
+                ipp_job_id = _print_via_ipp(
+                    new_uri, pdf_bytes, filename, copies, sides, media
+                )
+                ipp_exc = None
+            except IppError as retry_exc:
+                ipp_exc = retry_exc
+                logger.warning("打印机新地址 %s 仍失败：%s", new_uri, retry_exc)
+    if ipp_exc is not None:
         try:
             lpr_client.submit(
-                settings.lpr_host, settings.lpr_port, pdf_bytes, filename
+                discovery.lpr_host(), settings.lpr_port, pdf_bytes, filename
             )
             detail = f"IPP 提交失败，已降级 LPR：{ipp_exc}"
         except (lpr_client.LprError, OSError) as lpr_exc:

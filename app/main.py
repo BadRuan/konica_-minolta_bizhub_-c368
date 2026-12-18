@@ -1,6 +1,12 @@
-# app/main.py
+"""应用入口：DB 初始化、过期暂存清理、打印机发现巡检与 API 路由。"""
+
+from __future__ import annotations
+
 import asyncio
+import contextlib
+import logging
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -13,6 +19,15 @@ from app.config import settings
 from app.models import BusinessError
 from app.repository.jobs import default_db_path, init_db
 from app.services.cleanup import CHECK_INTERVAL_SECONDS, cleanup_stale_uploads
+from app.services.discovery import get_discovery
+
+if TYPE_CHECKING:
+    from app.services.discovery import PrinterDiscovery
+
+logger = logging.getLogger(__name__)
+
+INITIAL_SCAN_BACKOFF_SECONDS = (10.0, 30.0, 60.0)
+MIN_SCAN_INTERVAL_SECONDS = 60.0
 
 
 async def _periodic_cleanup() -> None:
@@ -22,18 +37,46 @@ async def _periodic_cleanup() -> None:
         cleanup_stale_uploads(settings.data_dir / "uploads")
 
 
+async def _discovery_patrol() -> None:
+    """启动时退避扫描一次，之后按 PRINTER_SCAN_INTERVAL 巡检 IP 漂移。"""
+    if not settings.printer_scan_enabled:
+        return
+    discovery = get_discovery()
+    discovery.load_cache()
+    for delay in INITIAL_SCAN_BACKOFF_SECONDS:
+        await asyncio.sleep(delay)
+        location = await asyncio.to_thread(discovery.refresh)
+        if location is not None:
+            logger.info("打印机发现成功：%s（来源 %s）", location.ip, location.source)
+            return await _patrol_forever(discovery)
+    logger.warning("三次启动扫描均未找到目标打印机，转入周期巡检")
+    await _patrol_forever(discovery)
+
+
+async def _patrol_forever(discovery: PrinterDiscovery) -> None:
+    interval = max(MIN_SCAN_INTERVAL_SECONDS, float(settings.printer_scan_interval))
+    while True:
+        await asyncio.sleep(interval)
+        # 当前 IP 不可达或距上次成功发现超过 2 个 interval 时重新定位；
+        # 探活会阻塞，放到线程里避免占住事件循环。
+        if await asyncio.to_thread(discovery.needs_scan):
+            location = await asyncio.to_thread(discovery.refresh)
+            if location is not None:
+                logger.info("打印机位置已更新：%s", location.ip)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """启动时建历史库表并清理超期暂存（均幂等），后台每 24 小时再清理。"""
+    """启动时建历史库表并清理超期暂存（均幂等），后台周期清理与发现巡检。"""
     init_db(default_db_path())
     cleanup_stale_uploads(settings.data_dir / "uploads")
-    task = asyncio.create_task(_periodic_cleanup())
+    cleanup_task = asyncio.create_task(_periodic_cleanup())
+    discovery_task = asyncio.create_task(_discovery_patrol())
     yield
-    task.cancel()
-    try:
-        await task
-    except asyncio.CancelledError:
-        pass
+    for task in (cleanup_task, discovery_task):
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 app = FastAPI(title="LAN Print Service", lifespan=lifespan)
