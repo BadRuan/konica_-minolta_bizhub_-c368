@@ -4,6 +4,7 @@
 import logging
 import re
 import sqlite3
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -89,10 +90,22 @@ def _backup_before_migration(db_path: Path) -> None:
 def init_db(db_path: Path) -> None:
     """确保历史库存在（幂等；WAL 模式）；存量库自动补 upload_id / sheets 列，老数据保留。
 
-    迁移全程在 BEGIN IMMEDIATE 写事务内：写锁让并发启动串行（避免重复 ALTER），
-    事务让「备份 + 补列 + 回填」原子提交，任一步失败整体回滚；迁移前先落 .bak 快照。
+    并发启动时 SQLite 的 ``database is locked`` 可能来自事务升级死锁检测（不走
+    busy_timeout），此处做有限重试；迁移整体回滚可安全重入。
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(4):
+        try:
+            _init_db_once(db_path)
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() or attempt == 3:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
+def _init_db_once(db_path: Path) -> None:
+    """单次迁移事务：BEGIN IMMEDIATE 串行化并发启动，迁移前落 .bak 快照。"""
     with sqlite3.connect(db_path, timeout=30) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("BEGIN IMMEDIATE")
