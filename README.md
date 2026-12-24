@@ -7,7 +7,7 @@
 - 拖拽/选择上传：PDF、PNG/JPG/GIF、DOC/DOCX、XLS/XLSX（默认上限 100 MB）
 - 服务端转换：PDF 直通；doc/xls 等经 LibreOffice 转 PDF（内置 Fandol 0.4 兜底 + fontconfig 别名；本地提供授权原版公文字体时优先使用原版，Word 公文字体不再回退 DejaVu）
 - 前端 pdf.js 预览：按页面范围过滤渲染，打印前可核对
-- 打印设置：份数（默认 1）、单双面（单面 / 双面-长边 / 双面-短边）、纸张（A4 / A3）、页面范围（空 = 全部）、缩放（scale_percent，10–400%，默认 100，服务端 pypdf 缩放后提交）
+- 打印设置：份数（默认 1）、单双面（默认双面-长边 / 可选单面 / 双面-短边）、纸张（A4 / A3）、页面范围（空 = 全部）、缩放（scale_percent，10–400%，默认 100，服务端 pypdf 缩放后提交）
 - 页面尺寸归一：提交前自动把 PDF 页面归一到所选纸张的精确尺寸（页面尺寸与纸张不匹配时 bizhub C368 会把作业置为 stopped），内容等比适配并居中
 - IPP Print-Job 提交：Job Template 属性（份数/双面/纸张）按 RFC 8011 编入 0x02 属性组
 - LPR 兜底：IPP 被拒/不可达时自动改走 LPR，结果记入历史
@@ -99,7 +99,7 @@ curl -s localhost:8088/api/printer/status    # 含 printer_ip/printer_mac/discov
 | GET | `/api/health` | 健康检查 |
 | POST | `/api/uploads` | 上传文件，转 PDF，返回 upload_id / 页数 / 预览地址 |
 | GET | `/api/uploads/{upload_id}/pdf` | 预览用 PDF |
-| POST | `/api/prints` | 提交打印（份数/双面/纸张/页码范围/缩放 scale_percent 10–400%/逐页旋转 page_rotations：原文件页码→0/90/180/270°），刷新对应历史记录 |
+| POST | `/api/prints` | 提交打印（不传 `sides` 默认 `two-sided-long-edge`；份数/双面/纸张/页码范围/缩放 scale_percent 10–400%/逐页旋转 page_rotations：原文件页码→0/90/180/270°），刷新对应历史记录 |
 | POST | `/api/prints/test` | 提交打印测试页（`sides`：单页/双页），历史记「打印测试页」 |
 | GET | `/api/printer/status` | 打印机状态（离线时 HTTP 200 + `online:false`） |
 | GET | `/api/history` | 打印历史，按提交倒序；参数 `limit`/`offset` 分页、`status`/`keyword`/`date_from`/`date_to` 筛选，返回 `{items, total}` |
