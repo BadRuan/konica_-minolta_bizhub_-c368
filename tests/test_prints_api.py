@@ -71,6 +71,27 @@ def test_print_writes_history(tmp_path, monkeypatch):
     assert item["ipp_job_id"] == 42
 
 
+def test_print_defaults_to_duplex_long_edge(tmp_path, monkeypatch):
+    """不传 sides 时，后端默认按双面长边提交并写入历史。"""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    client = TestClient(app)
+    up = _upload(client, tmp_path)
+    captured: dict[str, object] = {}
+
+    def _capture_job(self, pdf_bytes, job_name, *, copies, sides, media):
+        captured.update(copies=copies, sides=sides, media=media)
+        return 43
+
+    monkeypatch.setattr(IppClient, "print_job", _capture_job)
+
+    r = client.post("/api/prints", json={"upload_id": up["upload_id"]})
+    assert r.status_code == 200
+    assert r.json()["status"] == "submitted"
+    assert captured["sides"] == "two-sided-long-edge"
+    items = client.get("/api/history").json()["items"]
+    assert items[0]["duplex"] == "双面-长边"
+
+
 def test_print_invalid_page_range_400_no_history(tmp_path, monkeypatch):
     """页码范围非法 → 400 且不新增历史（预检裁决：先校验后提交）。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
