@@ -55,10 +55,10 @@ BUILDAH_FORMAT=docker podman-compose build    # podman 默认 OCI 会丢弃 HEAL
 podman-compose up -d
 
 # 2. 只读验证
-curl -s http://localhost:8088/healthz                        # frontend 健康检查
-curl -sI http://localhost:8088/ | grep -iE '^HTTP|^location' # 307 → https://...:8443/
-curl --cacert certs/ca.crt -s https://localhost:8443/api/health
-curl --cacert certs/ca.crt -s https://localhost:8443/api/printer/status  # 含 printer_ip/printer_mac/discovery
+curl -s http://127.0.0.1:8088/healthz                        # frontend 健康检查
+curl -sI http://127.0.0.1:8088/ | grep -iE '^HTTP|^location' # 307 → https://...:8443/
+curl --cacert certs/ca.crt -s https://127.0.0.1:8443/api/health
+curl --cacert certs/ca.crt -s https://127.0.0.1:8443/api/printer/status  # 含 printer_ip/printer_mac/discovery
 ```
 
 浏览器访问 `https://<服务器IP>:8443/`（HTTPS 主入口，由 nginx 提供 SPA 并把 `/api/*`、`/docs` 等反代到 backend）。首次访问前把 `certs/ca.crt` 安装到客户端受信任根证书（可经 `http://<服务器IP>:8088/ca.crt` 下载），否则浏览器会提示证书警告；各系统信任步骤、换 IP/续期与安全说明见 [部署说明](docs/superpowers/部署说明.md)。
