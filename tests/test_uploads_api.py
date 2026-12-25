@@ -1,11 +1,13 @@
 # tests/test_uploads_api.py
 """上传 API 测试：预览返回、扩展名白名单、未知 id 404（Review Focus #4）。"""
 
+import threading
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
+from app.api import uploads as uploads_api
 from app.config import settings
 from app.main import app
 
@@ -42,6 +44,10 @@ def test_upload_pdf_returns_preview(tmp_path, monkeypatch):
     preview = client.get(body["preview_url"])
     assert preview.status_code == 200
     assert preview.headers["content-type"] == "application/pdf"
+    # 不再双写无用的 .orig：上传目录只留 pdf 与文件名记录
+    uploads_dir = tmp_path / "uploads"
+    assert list(uploads_dir.glob("*.orig")) == []
+    assert sorted(p.suffix for p in uploads_dir.iterdir()) == [".name", ".pdf"]
 
 
 def test_upload_unsupported_ext_400(tmp_path, monkeypatch):
@@ -66,7 +72,7 @@ def test_upload_renamed_garbage_is_readable_400(tmp_path, monkeypatch):
 
 
 def test_upload_convert_failure_cleans_staged(tmp_path, monkeypatch):
-    """转换失败 → 400 且清理 .orig/.staged/.name 半成品，失败重试不累积垃圾。"""
+    """转换失败 → 400 且清理 .staged/.name 半成品，失败重试不累积垃圾。"""
     client = _client(tmp_path, monkeypatch)
     r = client.post(
         "/api/uploads",
@@ -76,6 +82,67 @@ def test_upload_convert_failure_cleans_staged(tmp_path, monkeypatch):
     assert "detail" in r.json()
     uploads = tmp_path / "uploads"
     assert list(uploads.iterdir()) == [], "失败后 uploads 目录不应残留任何半成品"
+
+
+def test_upload_page_count_failure_cleans_partial(tmp_path, monkeypatch):
+    """转换成功但解析失败（损坏 PDF）→ 400 且不残留孤儿 pdf/name。"""
+    client = _client(tmp_path, monkeypatch)
+    pdf = _make_pdf(tmp_path / "src.pdf", pages=1)
+
+    def _boom(_path):
+        raise RuntimeError("注入的解析失败")
+
+    monkeypatch.setattr(uploads_api, "page_count", _boom)
+    r = client.post(
+        "/api/uploads",
+        files={"file": ("坏文件.pdf", pdf.read_bytes(), "application/pdf")},
+    )
+    assert r.status_code == 400
+    assert "无法解析" in r.json()["detail"]
+    uploads = tmp_path / "uploads"
+    assert list(uploads.iterdir()) == [], "解析失败后 uploads 目录不应残留半成品"
+
+
+def test_upload_converts_off_event_loop(tmp_path, monkeypatch):
+    """转换/解析放线程池：阻塞转换期间不占住事件循环（可从其他线程查到在途上传）。"""
+    client = _client(tmp_path, monkeypatch)
+    pdf = _make_pdf(tmp_path / "src.pdf", pages=1)
+    entered = threading.Event()
+    release = threading.Event()
+    ran_on_loop: list[bool] = []
+    real_convert = uploads_api.convert_to_pdf
+
+    def _blocking_convert(*args, **kwargs):
+        try:
+            import asyncio
+            asyncio.get_running_loop()
+            ran_on_loop.append(True)   # 在事件循环线程里 = 阻塞风险
+        except RuntimeError:
+            ran_on_loop.append(False)
+        entered.set()
+        assert release.wait(timeout=5), "测试未放行转换"
+        return real_convert(*args, **kwargs)
+
+    monkeypatch.setattr(uploads_api, "convert_to_pdf", _blocking_convert)
+    result: dict[str, object] = {}
+
+    def _upload():
+        result["r"] = client.post(
+            "/api/uploads",
+            files={"file": ("报告.pdf", pdf.read_bytes(), "application/pdf")},
+        )
+
+    worker = threading.Thread(target=_upload)
+    worker.start()
+    assert entered.wait(timeout=5), "上传未进入转换阶段"
+    # 转换在返期间，健康接口仍能正常响应（事件循环未被占住）
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    release.set()
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+    assert ran_on_loop == [False]
+    assert result["r"].status_code == 200
 
 
 def test_preview_404_unknown_id(tmp_path, monkeypatch):

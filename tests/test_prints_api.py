@@ -69,6 +69,10 @@ def test_print_writes_history(tmp_path, monkeypatch):
     assert item["client_ip"] == "testclient"
     assert item["status"] == "submitted"
     assert item["ipp_job_id"] == 42
+    # 抽页派生文件（.range.pdf）提交后即清，只留上传原件
+    uploads = tmp_path / "uploads"
+    assert list(uploads.glob(f"{up['upload_id']}.range.pdf")) == []
+    assert list(uploads.glob(f"{up['upload_id']}_fit.pdf")) == []
 
 
 def test_print_defaults_to_duplex_long_edge(tmp_path, monkeypatch):
@@ -258,8 +262,8 @@ def test_scale_percent_scales_submission(tmp_path, monkeypatch):
     assert float(box.height) == 841.89
 
     uploads = tmp_path / "uploads"
-    fit = uploads / f"{up['upload_id']}_fit.pdf"
-    assert fit.is_file()                 # 归一化文件命名可区分
+    # 派生归一化文件用完即清（不随原件堆积），只保留上传原件
+    assert list(uploads.glob(f"{up['upload_id']}_fit.pdf")) == []
     # 原文件不被覆盖：仍为 200x200
     original_box = PdfReader(str(uploads / f"{up['upload_id']}.pdf")).pages[0].mediabox
     assert float(original_box.width) == 200.0

@@ -117,6 +117,30 @@ def test_init_db_backs_up_before_migration(tmp_path):
     assert names == ["老记录.pdf"]
 
 
+def test_init_db_skips_on_hot_path_and_reinits_when_file_removed(tmp_path, monkeypatch):
+    """已初始化的库：后续读写不再跑迁移；库文件被删后重新初始化。"""
+    db = tmp_path / "print_server.db"
+    init_db(db)
+
+    calls = 0
+    real_once = jobs._init_db_once
+
+    def _counting(path):
+        nonlocal calls
+        calls += 1
+        real_once(path)
+
+    monkeypatch.setattr(jobs, "_init_db_once", _counting)
+    init_db(db)
+    init_db(db)
+    assert calls == 0, "已初始化的库不应重复进入迁移热路径"
+
+    db.unlink()
+    init_db(db)
+    assert calls == 1
+    assert db.is_file()
+
+
 def test_init_db_concurrent_is_idempotent(tmp_path):
     """并发首次迁移：多线程同时 init_db 不报错，schema 完整、存量数据不丢。"""
     db = tmp_path / "print_server.db"

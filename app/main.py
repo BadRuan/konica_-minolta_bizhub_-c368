@@ -26,6 +26,26 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+def _configure_app_logging() -> None:
+    """给应用自身命名空间（app.*）配 INFO 级 stderr 输出。
+
+    根 logger 默认 WARNING 且 Uvicorn 只配 uvicorn.*，导致应用 INFO 日志被整体丢弃；
+    此处只接管 app 命名空间并关闭 propagate，避免与根配置重复输出。
+    """
+    app_logger = logging.getLogger("app")
+    if not app_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s")
+        )
+        app_logger.addHandler(handler)
+    app_logger.setLevel(logging.INFO)
+    app_logger.propagate = False
+
+
+_configure_app_logging()
+
 INITIAL_SCAN_BACKOFF_SECONDS = (10.0, 30.0, 60.0)
 MIN_SCAN_INTERVAL_SECONDS = 60.0
 

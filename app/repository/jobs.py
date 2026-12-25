@@ -4,6 +4,7 @@
 import logging
 import re
 import sqlite3
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +14,10 @@ from app.models import JobCreate, JobOut
 from app.services.pdf_utils import PageRangeError, parse_page_range
 
 logger = logging.getLogger(__name__)
+
+# 本进程已确认迁移完成的库路径：热路径（每条读写 SQL 前）不再重复建表/抢写锁
+_initialized: set[Path] = set()
+_init_lock = threading.Lock()
 
 # 建表语句：字段与设计文档“历史记录表”一一对应
 _SCHEMA = """
@@ -92,16 +97,27 @@ def init_db(db_path: Path) -> None:
 
     并发启动时 SQLite 的 ``database is locked`` 可能来自事务升级死锁检测（不走
     busy_timeout），此处做有限重试；迁移整体回滚可安全重入。
+
+    迁移成功后按库路径进程内记忆，后续调用直接短路，避免每次读写都跑
+    BEGIN IMMEDIATE 写事务与存量回填扫描；库文件被移除时自动重新初始化。
     """
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    for attempt in range(4):
-        try:
-            _init_db_once(db_path)
+    db_path = Path(db_path)
+    # 快路径：已初始化且库文件仍在 → 直接返回
+    if db_path in _initialized and db_path.is_file():
+        return
+    with _init_lock:
+        if db_path in _initialized and db_path.is_file():
             return
-        except sqlite3.OperationalError as exc:
-            if "locked" not in str(exc).lower() or attempt == 3:
-                raise
-            time.sleep(0.05 * (attempt + 1))
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        for attempt in range(4):
+            try:
+                _init_db_once(db_path)
+                break
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or attempt == 3:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+        _initialized.add(db_path)
 
 
 def _init_db_once(db_path: Path) -> None:
