@@ -8,8 +8,11 @@
 # 从工作区根执行：
 #   cd /path/to/print_server          # 含 KONICA_MINOLTA_bizhub_C368 / print_server_vue
 #   cp .env.example .env              # 按需填写 PRINTER_MAC 等
+#   bash KONICA_MINOLTA_bizhub_C368/scripts/gen-lan-cert.sh   # 生成 ./certs（首次必须）
 #   BUILDAH_FORMAT=docker podman-compose build
 #   podman-compose up -d
+#
+# HTTPS（v1.16 起）：主入口 https://<服务器IP>:8443，HTTP 8088 只做跳转/健康检查/根证书下载。
 #
 # 示例占位值说明：本文件只保留结构与键名；下方 PRINTER_URI / PRINTER_MAC 的默认值
 # 是现网示例占位值（非生产凭据），真实取值由根 .env 注入，secrets 不写进任何 Compose 明文。
@@ -49,7 +52,21 @@ services:
       context: ./print_server_vue
     network_mode: pasta
     ports:
+      # HTTP 8080：仅 /healthz、/ca.crt 与 307 跳转到 https://<host>:8443
       - "8088:8080"
+      # HTTPS 8443：TLS 终止 + SPA + /api 反代（对外主入口）
+      - "8443:8443"
+    volumes:
+      # 本地 CA 签发的服务器证书目录（gen-lan-cert.sh 生成：server.crt/server.key/ca.crt）
+      # 只读挂载；CA 私钥在 ./certs-ca 中，绝不挂载进容器
+      - ${PRINT_SERVER_CERTS:-./certs}:/etc/nginx/certs:ro
+    # OCI 格式镜像会丢弃 Dockerfile HEALTHCHECK；compose 显式声明，保证运行期健康检查
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     depends_on:
       - backend
     restart: unless-stopped
