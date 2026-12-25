@@ -43,7 +43,7 @@ backend 内部处理：
 
 ## 部署（podman-compose）
 
-前后端双容器由**工作区根目录**的聚合 `docker-compose.yml` 编排（`backend` = 本仓库镜像，`frontend` = `print_server_vue` 镜像，nginx 对外 8443 HTTPS 并反代 API；8088 仅健康检查/根证书下载/307 跳转）。该文件是真实文件（不再是软链接），且根目录不在任何 Git 仓库中；本仓库的 `docker-compose.yml.example` 是 backend 服务接入样例，用于核对漂移。
+前后端双容器由**工作区根目录**的聚合 `docker-compose.yml` 编排（`backend` = 本仓库镜像，`frontend` = `print_server_vue` 镜像，nginx 对外 8443 HTTPS 并反代 API；8088 仅健康检查/根证书下载/307 跳转）。该文件是真实文件（不再是软链接），且根目录不在任何 Git 仓库中；本仓库的 `docker-compose.yml.example` 是前后端聚合编排接入样例（含 backend/frontend 服务），用于核对漂移。
 
 ```bash
 # 1. 起两个容器（backend 构建含 LibreOffice、CJK 字体；frontend 为 nginx SPA + 反代 + TLS 终止）
