@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Request
@@ -110,33 +111,41 @@ def create_print(payload: PrintRequest, request: Request) -> dict[str, object]:
     media = _resolve_media(payload.paper_size)
     filename = payload.filename or stored_filename(payload.upload_id) or payload.upload_id
 
+    # 派生临时文件（抽页/归一化）仅本次提交用，用完即删，不随原件长期堆积
+    range_path = pdf_path.with_name(f"{payload.upload_id}.range.pdf")
+    fit_path = pdf_path.with_name(f"{payload.upload_id}_fit.pdf")
     doc_path = pdf_path
     fit_rotations = rotations
-    if pages is not None:
-        doc_path = pdf_path.with_name(f"{payload.upload_id}.range.pdf")
-        extract_pages(pdf_path, pages, doc_path)
-        # 页码语义=原文件页码：换算成抽页后文档的页序，每页取自身角度
-        fit_rotations = {j: rotations[p] for j, p in enumerate(pages, 1) if p in rotations}
-    # 用纸张数：页码范围页数或整份页数，双面每张 2 页，再乘份数
-    sheet_pages = len(pages) if pages is not None else page_count(pdf_path)
-    per_sheet = 2 if payload.sides != "one-sided" else 1
-    sheets = -(-sheet_pages // per_sheet) * payload.copies
-    # 页面尺寸必须归一到所选 media：真机对页面尺寸≠media 的作业置 stopped；
-    # 100% 且页面已匹配时 fit_to_media 返回原文件不重写
-    doc_path = fit_to_media(
-        doc_path,
-        media,
-        payload.scale_percent,
-        pdf_path.with_name(f"{payload.upload_id}_fit.pdf"),
-        page_rotations=fit_rotations,
-    )
-    pdf_bytes = doc_path.read_bytes()
-    return _submit_and_record(
-        request, pdf_bytes, filename,
-        copies=payload.copies, sides=payload.sides, paper_size=payload.paper_size,
-        page_range=payload.page_range, media=media, upload_id=payload.upload_id,
-        sheets=sheets,
-    )
+    try:
+        if pages is not None:
+            doc_path = range_path
+            extract_pages(pdf_path, pages, doc_path)
+            # 页码语义=原文件页码：换算成抽页后文档的页序，每页取自身角度
+            fit_rotations = {j: rotations[p] for j, p in enumerate(pages, 1) if p in rotations}
+        # 用纸张数：页码范围页数或整份页数，双面每张 2 页，再乘份数
+        sheet_pages = len(pages) if pages is not None else page_count(pdf_path)
+        per_sheet = 2 if payload.sides != "one-sided" else 1
+        sheets = -(-sheet_pages // per_sheet) * payload.copies
+        # 页面尺寸必须归一到所选 media：真机对页面尺寸≠media 的作业置 stopped；
+        # 100% 且页面已匹配时 fit_to_media 返回原文件不重写
+        doc_path = fit_to_media(
+            doc_path,
+            media,
+            payload.scale_percent,
+            fit_path,
+            page_rotations=fit_rotations,
+        )
+        pdf_bytes = doc_path.read_bytes()
+        return _submit_and_record(
+            request, pdf_bytes, filename,
+            copies=payload.copies, sides=payload.sides, paper_size=payload.paper_size,
+            page_range=payload.page_range, media=media, upload_id=payload.upload_id,
+            sheets=sheets,
+        )
+    finally:
+        for derived in (range_path, fit_path):
+            if derived != pdf_path:
+                derived.unlink(missing_ok=True)
 
 
 @router.post("/api/prints/test")

@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.api.history import get_client_ip
 from app.config import settings
@@ -54,45 +55,50 @@ async def upload(request: Request, file: UploadFile = File(...)) -> dict[str, ob
     upload_id = uuid4().hex
     uploads_dir = settings.data_dir / "uploads"
     uploads_dir.mkdir(parents=True, exist_ok=True)
-    # 原件存 .orig；同时按真实扩展名另存一份供 converter 识别后缀
-    orig = uploads_dir / f"{upload_id}.orig"
+    # 原件按真实扩展名暂存一份供 converter 识别后缀（不再额外双写无用的 .orig）
     staged = uploads_dir / f"{upload_id}.{ext}"
+    name_file = uploads_dir / f"{upload_id}.name"
     limit = settings.max_upload_mb * 1024 * 1024
     size = 0
     oversized = False
-    with orig.open("wb") as fh_orig, staged.open("wb") as fh_staged:
+    with staged.open("wb") as fh_staged:
         while chunk := await file.read(1024 * 1024):
             size += len(chunk)
             if size > limit:
                 oversized = True
                 break
-            fh_orig.write(chunk)
             fh_staged.write(chunk)
     if oversized:
-        orig.unlink(missing_ok=True)
         staged.unlink(missing_ok=True)
         raise HTTPException(
             status_code=413, detail=f"文件超过 {settings.max_upload_mb} MB 上限"
         )
-    (uploads_dir / f"{upload_id}.name").write_text(
-        file.filename or "", encoding="utf-8"
-    )
+    name_file.write_text(file.filename or "", encoding="utf-8")
 
+    pdf: Path | None = None
     try:
-        pdf = convert_to_pdf(staged, settings=settings, timeout=settings.convert_timeout)
+        # 转换/解析都是阻塞操作（子进程最长 120s 或 Pillow/pypdf CPU），
+        # 放线程池避免独占 uvicorn 事件循环、卡住其余请求
+        pdf = await run_in_threadpool(
+            convert_to_pdf, staged, settings=settings, timeout=settings.convert_timeout
+        )
+        if staged != pdf:
+            staged.unlink(missing_ok=True)  # 非 pdf 的中间副本转换后即弃
+        pages = await run_in_threadpool(page_count, pdf)
     except ConvertError as exc:
         # 转换失败：清理已写入的半成品，失败重试不累积垃圾
         # （成功后的暂存清理仍按 README「不自动清理」处理）
-        orig.unlink(missing_ok=True)
+        if pdf is not None:
+            pdf.unlink(missing_ok=True)
         staged.unlink(missing_ok=True)
-        (uploads_dir / f"{upload_id}.name").unlink(missing_ok=True)
+        name_file.unlink(missing_ok=True)
         raise BusinessError(str(exc)) from exc
-    if staged != pdf:
-        staged.unlink(missing_ok=True)  # 非 pdf 的中间副本转换后即弃
-
-    try:
-        pages = page_count(pdf)
     except Exception as exc:  # pypdf 对损坏/伪 PDF 抛出的类型不一，统一转可读错误
+        # 解析失败同样清理半成品，避免残留孤儿 pdf/name
+        if pdf is not None:
+            pdf.unlink(missing_ok=True)
+        staged.unlink(missing_ok=True)
+        name_file.unlink(missing_ok=True)
         raise BusinessError(f"文件无法解析为 PDF：{exc}") from exc
 
     # 上传即入库：写一条「未打印」历史，打印时按 upload_id 刷新该条
